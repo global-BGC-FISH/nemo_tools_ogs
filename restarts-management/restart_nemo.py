@@ -14,7 +14,6 @@ from pathlib import Path
 
 SUPPORTED_CONFIGURATIONS = {"ORCA2_ICE_PISCES", "X3_ORCA2_ICE_PISCES"}
 RESTART_FAMILIES = ("_ice", "_icb", "_trc", "")
-REBUILD_ORDER = ("", "_ice", "_icb", "_trc")
 REBUILD_EXECUTABLES = (
     Path("tools/REBUILD_NEMO/BLD/bin/rebuild_nemo.exe"),
     Path("tools/REBUILD_NEMO/BLD/bin/mpp_rebuild_nemo.exe"),
@@ -334,11 +333,11 @@ def prepare_restart(architecture, nemo_repo, experiment_path, ntstep_to_add=None
             len(missing_rank_files), "\n".join(missing_rank_files)
         ))
 
-    output_paths = {suffix: experiment / (stems[suffix] + ".nc") for suffix in REBUILD_ORDER}
+    output_paths = {suffix: experiment / (stems[suffix] + ".nc") for suffix in RESTART_FAMILIES}
     existing_outputs = [str(path) for path in output_paths.values() if path.exists()]
     if existing_outputs:
-        raise RestartError(
-            "Output rebuild già esistente; nessun file è stato sovrascritto:\n{}".format(
+        print(
+            "Output rebuild già esistente; i seguenti file saranno sovrascritti:\n{}".format(
                 "\n".join(existing_outputs)
             )
         )
@@ -369,7 +368,7 @@ def prepare_restart(architecture, nemo_repo, experiment_path, ntstep_to_add=None
     if runner is None:
         runner = subprocess.run
     rebuilt_tools = _ensure_rebuild_tools(repo, architecture, runner)
-    for suffix in REBUILD_ORDER:
+    for suffix in RESTART_FAMILIES:
         relative_prefix = (relative_experiment / stems[suffix]).as_posix()
         command = ["./tools/REBUILD_NEMO/rebuild_nemo", relative_prefix, str(mpi_processes)]
         _run_command(command, repo, runner, "Rebuild {}".format(stems[suffix]))

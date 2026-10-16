@@ -1,3 +1,5 @@
+import contextlib
+import io
 import sys
 import tempfile
 import unittest
@@ -65,7 +67,7 @@ class RestartNemoTests(unittest.TestCase):
                 for relative in restart_nemo.REBUILD_EXECUTABLES:
                     (repo / relative).touch()
             elif command[0] == "./tools/REBUILD_NEMO/rebuild_nemo":
-                (repo / (command[1] + ".nc")).touch()
+                (repo / (command[1] + ".nc")).write_text("rebuilt", encoding="utf-8")
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         return run
@@ -88,7 +90,7 @@ class RestartNemoTests(unittest.TestCase):
         self.assertEqual(result["mpi_processes"], 2)
         rebuild_calls = [call for call in calls if "rebuild_nemo" in call[0]]
         self.assertEqual(len(rebuild_calls), 4)
-        self.assertEqual([call[1].rsplit("_restart", 1)[-1] for call in rebuild_calls], ["", "_ice", "_icb", "_trc"])
+        self.assertEqual([call[1].rsplit("_restart", 1)[-1] for call in rebuild_calls], ["_ice", "_icb", "_trc", ""])
         self.assertTrue((experiment / "EXP00_00000120_restart.nc").is_file())
         self.assertEqual(
             (experiment / "namelist_ref").read_text(encoding="utf-8"),
@@ -129,19 +131,25 @@ class RestartNemoTests(unittest.TestCase):
 
         runner.assert_not_called()
 
-    def test_existing_rebuilt_output_stops_without_overwriting(self):
+    def test_existing_rebuilt_output_is_reported_and_overwritten(self):
         repo, experiment = self.make_repository(mpi_processes=1)
         output = experiment / "EXP00_00000120_restart_ice.nc"
         output.write_text("preserve", encoding="utf-8")
-        runner = Mock()
+        calls = []
+        runner = self.successful_runner(repo, calls)
+        stdout = io.StringIO()
 
-        with self.assertRaisesRegex(restart_nemo.RestartError, "già esistente"):
+        with contextlib.redirect_stdout(stdout):
             restart_nemo.prepare_restart(
                 "auto", repo, "cfgs/ORCA2_ICE_PISCES/EXP00", 10, runner=runner
             )
 
-        runner.assert_not_called()
-        self.assertEqual(output.read_text(encoding="utf-8"), "preserve")
+        self.assertIn(
+            "Output rebuild già esistente; i seguenti file saranno sovrascritti:\n{}".format(output),
+            stdout.getvalue(),
+        )
+        self.assertEqual(len([call for call in calls if "rebuild_nemo" in call[0]]), 4)
+        self.assertEqual(output.read_text(encoding="utf-8"), "rebuilt")
 
     def test_missing_build_binary_rebuilds_toolchain(self):
         repo, experiment = self.make_repository(with_tools=False, mpi_processes=1)
