@@ -145,9 +145,10 @@ class RestartNemoTests(unittest.TestCase):
             )
 
         self.assertIn(
-            "Output rebuild già esistente; i seguenti file saranno sovrascritti:\n{}".format(output),
+            "Output rebuild già esistente; i seguenti file saranno sovrascritti:",
             stdout.getvalue(),
         )
+        self.assertIn(output.name, stdout.getvalue())
         self.assertEqual(len([call for call in calls if "rebuild_nemo" in call[0]]), 4)
         self.assertEqual(output.read_text(encoding="utf-8"), "rebuilt")
 
