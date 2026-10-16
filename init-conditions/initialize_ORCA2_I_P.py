@@ -1,0 +1,706 @@
+#!/usr/bin/env python3
+"""Prepare ORCA2 physical and PISCES initial-condition inputs for NEMO."""
+
+import argparse
+import os
+import re
+import shutil
+import stat
+import sys
+import tarfile
+import tempfile
+from pathlib import Path, PurePosixPath
+from urllib.request import urlopen
+
+
+SUPPORTED_CONFIGURATIONS = {"ORCA2_ICE_PISCES", "X3_ORCA2_ICE_PISCES"}
+ARCHIVES = {
+    "ORCA2_ICE_v5.0.0": (
+        "https://gws-access.jasmin.ac.uk/public/nemo/sette_inputs/"
+        "r5.0.0/ORCA2_ICE_v5.0.0.tar.gz"
+    ),
+    "ORCA2_INPUTS_PISCES_v5.0.0": (
+        "https://gws-access.jasmin.ac.uk/public/nemo/sette_inputs/extras/"
+        "ORCA2_INPUTS_PISCES_v5.0.0.tar.gz"
+    ),
+}
+PHYSICAL_CN_DIR_COMMENTS = (
+    "root directory for the T-S data location",
+    "root directory for the bulk data location",
+    "root directory for the chlorophyl data location",
+    "root directory for the location of the runoff files",
+    "root directory for the waves data location",
+    "root directory for the location of drag coefficient files",
+    "root directory for the geothermal data location",
+    "root directory for the iwm data location",
+)
+TRACER_ASSIGNMENTS = {
+    "sn_trcdta": ((1, 2, 3, 5, 7, 10, 14, 23), (0, 3)),
+    "sn_trcsbc": ((5, 7, 14, 23), (0,)),
+    "sn_trccbc": ((1, 2, 5, 7, 10, 14, 23), (0,)),
+}
+MOVED_PHYSICAL_FILES = (
+    "sali_ref_clim_monthly.nc",
+    "resto.nc",
+    "eddy_viscosity_3D.nc",
+    "eddy_viscosity_2D.nc",
+)
+
+
+class InitializationError(Exception):
+    """Raised when the initial-condition setup cannot be completed safely."""
+
+
+def _read_text(path):
+    with path.open("r", encoding="utf-8", newline="") as stream:
+        return stream.read()
+
+
+def _split_fortran_comment(line):
+    quote = None
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if quote:
+            if char == quote:
+                if index + 1 < len(line) and line[index + 1] == quote:
+                    index += 2
+                    continue
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "!":
+            return line[:index], line[index:]
+        index += 1
+    return line, ""
+
+
+def _value_bounds(value_text, path, key):
+    leading = len(value_text) - len(value_text.lstrip())
+    if leading == len(value_text):
+        raise InitializationError("Valore mancante per '{}' in {}".format(key, path))
+
+    start = leading
+    if value_text[start] in ("'", '"'):
+        quote = value_text[start]
+        index = start + 1
+        while index < len(value_text):
+            if value_text[index] == quote:
+                if index + 1 < len(value_text) and value_text[index + 1] == quote:
+                    index += 2
+                    continue
+                return leading, index + 1
+            index += 1
+        raise InitializationError("Stringa non terminata per '{}' in {}".format(key, path))
+
+    end = start
+    while end < len(value_text) and not value_text[end].isspace() and value_text[end] not in ",/":
+        end += 1
+    if end == start:
+        raise InitializationError("Valore non valido per '{}' in {}".format(key, path))
+    return leading, end
+
+
+def _line_parts(line):
+    if line.endswith("\r\n"):
+        return line[:-2], "\r\n"
+    if line.endswith(("\n", "\r")):
+        return line[:-1], line[-1]
+    return line, ""
+
+
+def _find_assignments(lines, path, key):
+    pattern = re.compile(r"^(\s*{}\s*=\s*)(.*)$".format(re.escape(key)), re.IGNORECASE)
+    found = []
+    for line_number, line in enumerate(lines):
+        line_content, newline = _line_parts(line)
+        code, comment = _split_fortran_comment(line_content)
+        match = pattern.match(code)
+        if not match:
+            continue
+        value_text = match.group(2)
+        start, end = _value_bounds(value_text, path, key)
+        found.append(
+            {
+                "line_number": line_number,
+                "prefix": match.group(1),
+                "value_text": value_text,
+                "start": start,
+                "end": end,
+                "token": value_text[start:end],
+                "comment": comment,
+                "newline": newline,
+            }
+        )
+    return found
+
+
+def _find_assignment(lines, path, key):
+    found = _find_assignments(lines, path, key)
+    if len(found) != 1:
+        raise InitializationError(
+            "Attesa una sola assegnazione per '{}' in {}; trovate {}".format(key, path, len(found))
+        )
+    return found[0]
+
+
+def _get_namelist_assignment(path, key):
+    assignment = _find_assignment(_read_text(path).splitlines(keepends=True), path, key)
+    return assignment["token"], assignment["comment"]
+
+
+def _decode_quoted(value, path, key):
+    if len(value) < 2 or value[0] != value[-1] or value[0] not in ("'", '"'):
+        raise InitializationError("'{}' deve essere una stringa tra virgolette in {}".format(key, path))
+    quote = value[0]
+    return value[1:-1].replace(quote * 2, quote)
+
+
+def _quote_string(value, quote):
+    return quote + value.replace(quote, quote * 2) + quote
+
+
+def _assignment_line(assignment, value_text):
+    return (
+        assignment["prefix"]
+        + value_text
+        + assignment["comment"]
+        + assignment["newline"]
+    )
+
+
+def _replace_assignment_token(lines, assignment, replacement):
+    value_text = assignment["value_text"]
+    value_text = (
+        value_text[: assignment["start"]]
+        + replacement
+        + value_text[assignment["end"] :]
+    )
+    lines[assignment["line_number"]] = _assignment_line(assignment, value_text)
+
+
+def _comment_assignments(lines, path, key, marker, expected_count):
+    matches = [
+        assignment
+        for assignment in _find_assignments(lines, path, key)
+        if marker.casefold() in assignment["comment"].casefold()
+    ]
+    if len(matches) != expected_count:
+        raise InitializationError(
+            "Attese {} assegnazioni '{}' con commento '{}' in {}; trovate {}".format(
+                expected_count, key, marker, path, len(matches)
+            )
+        )
+    return matches
+
+
+def _set_directory_value(lines, path, assignment, expected_directory):
+    current = _decode_quoted(assignment["token"], path, "cn_dir")
+    expected_without_dot = expected_directory[2:] if expected_directory.startswith("./") else expected_directory
+    if current not in ("./", ".", expected_directory, expected_without_dot):
+        raise InitializationError(
+            "Percorso inatteso per '{}' in {}: {}".format("cn_dir", path, current)
+        )
+    quote = assignment["token"][0]
+    _replace_assignment_token(lines, assignment, _quote_string(expected_directory, quote))
+
+
+def _set_named_string(lines, path, key, expected_value):
+    assignment = _find_assignment(lines, path, key)
+    original_token, original_comment = _get_namelist_assignment(path, key)
+    if (original_token, original_comment) != (assignment["token"], assignment["comment"]):
+        raise InitializationError("Assegnazione '{}' modificata durante la preparazione di {}".format(key, path))
+    current = _decode_quoted(assignment["token"], path, key)
+    expected_without_dot = expected_value[2:] if expected_value.startswith("./") else expected_value
+    if current not in (expected_value, expected_without_dot, "ORCA_R2_zps_domcfg"):
+        raise InitializationError("Valore inatteso per '{}' in {}: {}".format(key, path, current))
+    _replace_assignment_token(
+        lines,
+        assignment,
+        _quote_string(expected_value, assignment["token"][0]),
+    )
+
+
+def _string_literals(value_text, path, key):
+    literals = []
+    index = 0
+    while index < len(value_text):
+        if value_text[index] not in ("'", '"'):
+            index += 1
+            continue
+        quote = value_text[index]
+        start = index
+        index += 1
+        while index < len(value_text):
+            if value_text[index] == quote:
+                if index + 1 < len(value_text) and value_text[index + 1] == quote:
+                    index += 2
+                    continue
+                index += 1
+                raw = value_text[start:index]
+                literals.append((start, index, _decode_quoted(raw, path, key), quote))
+                break
+            index += 1
+        else:
+            raise InitializationError("Stringa non terminata per '{}' in {}".format(key, path))
+    return literals
+
+
+def _prefix_path(value, directory):
+    prefix = directory + "/"
+    normalized = value[2:] if value.startswith("./") else value
+    if normalized.startswith(prefix):
+        return normalized
+    return prefix + normalized
+
+
+def _update_tracer_assignment(lines, path, key, path_indexes, directory):
+    assignments = _find_assignments(lines, path, key)
+    if len(assignments) != 1:
+        raise InitializationError(
+            "Attesa una sola assegnazione per '{}' in {}; trovate {}".format(
+                key, path, len(assignments)
+            )
+        )
+    assignment = assignments[0]
+    literals = _string_literals(assignment["value_text"], path, key)
+    if max(path_indexes) >= len(literals):
+        raise InitializationError("Campi percorso mancanti per '{}' in {}".format(key, path))
+    replacements = []
+    for literal_index in path_indexes:
+        start, end, current, quote = literals[literal_index]
+        if current:
+            replacements.append((start, end, _quote_string(_prefix_path(current, directory), quote)))
+    value_text = assignment["value_text"]
+    for start, end, replacement in reversed(replacements):
+        value_text = value_text[:start] + replacement + value_text[end:]
+    lines[assignment["line_number"]] = _assignment_line(assignment, value_text)
+
+
+def _prefix_moved_file_references(lines, path, names):
+    changed = 0
+    for line_number, line in enumerate(lines):
+        line_content, newline = _line_parts(line)
+        code, comment = _split_fortran_comment(line_content)
+        literals = _string_literals(code, path, "file path")
+        replacements = []
+        for start, end, value, quote in literals:
+            basename = PurePosixPath(value.replace("\\", "/")).name
+            if basename not in names:
+                continue
+            expected = "./ORCA2_ICE_v5.0.0/" + basename
+            if value != expected:
+                replacements.append((start, end, _quote_string(expected, quote)))
+                changed += 1
+        for start, end, replacement in reversed(replacements):
+            code = code[:start] + replacement + code[end:]
+        lines[line_number] = code + comment + newline
+    return changed
+
+
+def _download_archive(url, destination):
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=".{}-".format(destination.name), dir=str(destination.parent)
+    )
+    try:
+        with os.fdopen(descriptor, "wb") as output, urlopen(url, timeout=60) as response:
+            shutil.copyfileobj(response, output)
+        if os.path.getsize(temporary_name) == 0:
+            raise InitializationError("Download vuoto da {}".format(url))
+        os.replace(temporary_name, destination)
+    except Exception:
+        try:
+            os.unlink(temporary_name)
+        except OSError:
+            pass
+        raise
+
+
+def _safe_archive_members(archive, source):
+    members = archive.getmembers()
+    seen = set()
+    for member in members:
+        name = member.name
+        if "\\" in name:
+            raise InitializationError("Percorso non valido nell'archivio {}: {}".format(source, name))
+        relative = PurePosixPath(name)
+        if (
+            relative.is_absolute()
+            or any(part in ("..", "") for part in relative.parts)
+            or re.match(r"^[A-Za-z]:", name)
+        ):
+            raise InitializationError("Percorso non sicuro nell'archivio {}: {}".format(source, name))
+        normalized = relative.as_posix()
+        if normalized in seen:
+            raise InitializationError("Elemento duplicato nell'archivio {}: {}".format(source, name))
+        seen.add(normalized)
+        if not (member.isdir() or member.isfile()):
+            raise InitializationError(
+                "Tipo di elemento non supportato nell'archivio {}: {}".format(source, name)
+            )
+    return members
+
+
+def _extract_archive(source, destination):
+    if destination.exists():
+        if destination.is_symlink():
+            raise InitializationError("La destinazione di estrazione non può essere un link: {}".format(destination))
+        if not destination.is_dir():
+            raise InitializationError("Destinazione estrazione non directory: {}".format(destination))
+        return False
+
+    staging = Path(tempfile.mkdtemp(prefix=".{}-".format(destination.name), dir=str(destination.parent)))
+    try:
+        with tarfile.open(source, "r:gz") as archive:
+            members = _safe_archive_members(archive, source)
+            for member in members:
+                relative = PurePosixPath(member.name)
+                target = staging.joinpath(*relative.parts)
+                if member.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                extracted = archive.extractfile(member)
+                if extracted is None:
+                    raise InitializationError("Impossibile leggere {} da {}".format(member.name, source))
+                with extracted, target.open("wb") as output:
+                    shutil.copyfileobj(extracted, output)
+                os.chmod(target, stat.S_IMODE(member.mode))
+        os.replace(staging, destination)
+    except (OSError, tarfile.TarError) as error:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise InitializationError("Estrazione fallita per {}: {}".format(source, error)) from error
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return True
+
+
+def _ensure_archives(repo, downloader=None):
+    shared_inputs = repo / "shared_sette_inputs"
+    if shared_inputs.is_symlink():
+        raise InitializationError("La cache degli input non può essere un link: {}".format(shared_inputs))
+    shared_inputs.mkdir(parents=True, exist_ok=True)
+    download = downloader or _download_archive
+    downloaded = []
+    extracted = []
+    roots = {}
+    for name, url in ARCHIVES.items():
+        archive_path = shared_inputs / (name + ".tar.gz")
+        if not archive_path.is_file():
+            try:
+                download(url, archive_path)
+            except Exception as error:
+                raise InitializationError("Download di {} fallito: {}".format(archive_path.name, error)) from error
+            if not archive_path.is_file() or archive_path.stat().st_size == 0:
+                raise InitializationError("Download non valido: {}".format(archive_path))
+            downloaded.append(archive_path.name)
+        destination = shared_inputs / name
+        if _extract_archive(archive_path, destination):
+            extracted.append(name)
+        roots[name] = destination
+    return shared_inputs, roots, downloaded, extracted
+
+
+def _create_input_links(experiment, roots):
+    created = 0
+    for name, source_root in roots.items():
+        destination_root = experiment / name
+        if destination_root.is_symlink():
+            raise InitializationError("Directory input non può essere un link: {}".format(destination_root))
+        destination_root.mkdir(parents=True, exist_ok=True)
+        for source in sorted(source_root.rglob("*")):
+            if source.is_dir():
+                continue
+            if not source.is_file():
+                raise InitializationError("Elemento input non regolare: {}".format(source))
+            relative = source.relative_to(source_root)
+            destination = destination_root / relative
+            current = destination_root
+            for part in relative.parts[:-1]:
+                current = current / part
+                if current.is_symlink():
+                    raise InitializationError("Directory input non può essere un link: {}".format(current))
+                current.mkdir(exist_ok=True)
+            if destination.is_symlink():
+                if destination.resolve() == source.resolve():
+                    continue
+                raise InitializationError("Link esistente con destinazione diversa: {}".format(destination))
+            if destination.exists():
+                raise InitializationError("File esistente, non sovrascritto: {}".format(destination))
+            target = os.path.relpath(str(source), str(destination.parent))
+            try:
+                destination.symlink_to(target)
+            except OSError as error:
+                raise InitializationError("Impossibile creare il link simbolico {}: {}".format(destination, error)) from error
+            created += 1
+    return created
+
+
+def _replace_shared_symlinks(experiment, shared):
+    replaced = []
+    candidates = list(experiment.glob("*.xml")) + list(experiment.glob("namelist_*ref"))
+    for path in sorted(set(candidates)):
+        if not path.is_symlink():
+            continue
+        source = shared / path.name
+        if not source.is_file():
+            raise InitializationError("File condiviso richiesto non trovato: {}".format(source))
+        descriptor, temporary_name = tempfile.mkstemp(prefix=".{}-".format(path.name), dir=str(path.parent))
+        os.close(descriptor)
+        try:
+            shutil.copy2(source, temporary_name)
+            os.replace(temporary_name, path)
+        except OSError as error:
+            try:
+                os.unlink(temporary_name)
+            except OSError:
+                pass
+            raise InitializationError("Sostituzione del link {} fallita: {}".format(path, error)) from error
+        replaced.append(path.name)
+    return replaced
+
+
+def _replace_xml_tokens(path, old, new, expected_count):
+    content = _read_text(path)
+    count = content.count(old)
+    if count:
+        if count != expected_count:
+            raise InitializationError(
+                "Attese {} occorrenze di '{}' in {}; trovate {}".format(expected_count, old, path, count)
+            )
+        return content.replace(old, new), count
+    if content.count(new) == expected_count:
+        return content, 0
+    raise InitializationError(
+        "Né il conteggio atteso di '{}' né quello di '{}' è presente in {}".format(old, new, path)
+    )
+
+
+def _stage_text(path, content):
+    descriptor, temporary_name = tempfile.mkstemp(prefix=".{}-".format(path.name), dir=str(path.parent))
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as stream:
+            stream.write(content)
+        os.chmod(temporary_name, stat.S_IMODE(path.stat().st_mode))
+    except Exception:
+        try:
+            os.unlink(temporary_name)
+        except OSError:
+            pass
+        raise
+    return Path(temporary_name)
+
+
+def _commit_text_files(contents):
+    originals = {path: _read_text(path) for path in contents}
+    staged = {}
+    replaced = []
+    try:
+        for path, content in contents.items():
+            staged[path] = _stage_text(path, content)
+        for path, temporary in staged.items():
+            os.replace(temporary, path)
+            replaced.append(path)
+    except OSError as error:
+        rollback_errors = []
+        for path in reversed(replaced):
+            try:
+                restore = _stage_text(path, originals[path])
+                os.replace(restore, path)
+            except OSError as restore_error:
+                rollback_errors.append("{}: {}".format(path, restore_error))
+        detail = "; rollback incompleto: {}".format(", ".join(rollback_errors)) if rollback_errors else ""
+        raise InitializationError("Aggiornamento file fallito: {}{}".format(error, detail)) from error
+    finally:
+        for temporary in staged.values():
+            try:
+                temporary.unlink()
+            except FileNotFoundError:
+                pass
+
+
+def _build_namelist_updates(experiment, physical_root):
+    contents = {}
+    warnings = []
+
+    cfg_path = experiment / "namelist_cfg"
+    cfg_lines = _read_text(cfg_path).splitlines(keepends=True)
+    for marker in PHYSICAL_CN_DIR_COMMENTS:
+        assignments = _comment_assignments(cfg_lines, cfg_path, "cn_dir", marker, 1)
+        _set_directory_value(cfg_lines, cfg_path, assignments[0], "./ORCA2_ICE_v5.0.0/")
+    _set_named_string(cfg_lines, cfg_path, "cn_domcfg", "./ORCA2_ICE_v5.0.0/ORCA_R2_zps_domcfg")
+    contents[cfg_path] = "".join(cfg_lines)
+
+    ref_path = experiment / "namelist_ref"
+    ref_lines = _read_text(ref_path).splitlines(keepends=True)
+    assignments = _comment_assignments(
+        ref_lines, ref_path, "cn_dir", "root directory for the SST/SSS data location", 1
+    )
+    _set_directory_value(ref_lines, ref_path, assignments[0], "./ORCA2_ICE_v5.0.0/")
+    contents[ref_path] = "".join(ref_lines)
+
+    pisces_path = experiment / "namelist_pisces_ref"
+    pisces_lines = _read_text(pisces_path).splitlines(keepends=True)
+    assignments = _comment_assignments(
+        pisces_lines,
+        pisces_path,
+        "cn_dir",
+        "root directory for the location of the dynamical files",
+        3,
+    )
+    for assignment in assignments:
+        _set_directory_value(pisces_lines, pisces_path, assignment, "./ORCA2_INPUTS_PISCES_v5.0.0/")
+    contents[pisces_path] = "".join(pisces_lines)
+
+    top_path = experiment / "namelist_top_cfg"
+    top_lines = _read_text(top_path).splitlines(keepends=True)
+    for base_name, (indices, path_indexes) in TRACER_ASSIGNMENTS.items():
+        for index in indices:
+            _update_tracer_assignment(
+                top_lines,
+                top_path,
+                "{}({})".format(base_name, index),
+                path_indexes,
+                "ORCA2_INPUTS_PISCES_v5.0.0",
+            )
+    contents[top_path] = "".join(top_lines)
+
+    resolved_names = set()
+    for filename in MOVED_PHYSICAL_FILES:
+        matches = [path for path in physical_root.rglob(filename) if path.is_file()]
+        if len(matches) != 1:
+            raise InitializationError(
+                "Attesa una sola copia di {} nell'archivio fisico; trovate {}".format(
+                    filename, len(matches)
+                )
+            )
+            continue
+        resolved_names.add(filename)
+    if resolved_names:
+        moved_changes = 0
+        for path in sorted(experiment.glob("namelist_*ref")):
+            lines = _read_text(path).splitlines(keepends=True)
+            changed = _prefix_moved_file_references(lines, path, resolved_names)
+            if changed:
+                contents[path] = "".join(lines)
+                moved_changes += changed
+        for filename in sorted(resolved_names):
+            if not any(filename in contents[path] for path in contents):
+                warnings.append("{}: nessun riferimento trovato nei namelist_*ref".format(filename))
+    else:
+        moved_changes = 0
+
+    return contents, warnings, moved_changes
+
+
+def _validate_experiment(repo, configuration):
+    if configuration not in SUPPORTED_CONFIGURATIONS:
+        raise InitializationError(
+            "Configurazione non supportata: {}. Scegliere {}".format(
+                configuration, ", ".join(sorted(SUPPORTED_CONFIGURATIONS))
+            )
+        )
+    experiment = repo / "cfgs" / configuration / "EXP00"
+    shared = repo / "cfgs" / "SHARED"
+    for path in (repo / "cfgs", repo / "cfgs" / configuration, experiment):
+        if path.is_symlink():
+            raise InitializationError("Il percorso dell'esperimento non può contenere link: {}".format(path))
+    if shared.is_symlink():
+        raise InitializationError("La directory SHARED non può essere un link: {}".format(shared))
+    if not experiment.is_dir():
+        raise InitializationError("Directory esperimento non trovata: {}".format(experiment))
+    required = (
+        "domain_def_nemo.xml",
+        "axis_def_nemo.xml",
+        "namelist_cfg",
+        "namelist_ref",
+        "namelist_pisces_ref",
+        "namelist_top_cfg",
+    )
+    missing = [name for name in required if not (experiment / name).is_file()]
+    if missing:
+        raise InitializationError("File richiesti mancanti in {}: {}".format(experiment, ", ".join(missing)))
+    if not shared.is_dir():
+        raise InitializationError("Directory condivisa non trovata: {}".format(shared))
+    return experiment, shared
+
+
+def prepare_initial_conditions(configuration, nemo_repo, downloader=None):
+    """Download, extract, link, and configure one supported NEMO experiment."""
+    if configuration not in SUPPORTED_CONFIGURATIONS:
+        raise InitializationError(
+            "Configurazione non supportata: {}. Scegliere {}".format(
+                configuration, ", ".join(sorted(SUPPORTED_CONFIGURATIONS))
+            )
+        )
+    repo = Path(nemo_repo).expanduser().resolve()
+    if not repo.is_dir():
+        raise InitializationError("Repository NEMO non trovato: {}".format(repo))
+    experiment, shared = _validate_experiment(repo, configuration)
+    shared_inputs, roots, downloaded, extracted = _ensure_archives(repo, downloader)
+
+    links_created = _create_input_links(experiment, roots)
+    shared_files_replaced = _replace_shared_symlinks(experiment, shared)
+
+    domain_path = experiment / "domain_def_nemo.xml"
+    axis_path = experiment / "axis_def_nemo.xml"
+    domain_content, domain_replacements = _replace_xml_tokens(
+        domain_path, "zoom_domain", "extract_domain", 128
+    )
+    axis_content, axis_replacements = _replace_xml_tokens(axis_path, "zoom_axis", "extract_axis", 1)
+    contents, warnings, moved_file_references = _build_namelist_updates(
+        experiment, roots["ORCA2_ICE_v5.0.0"]
+    )
+    contents[domain_path] = domain_content
+    contents[axis_path] = axis_content
+    _commit_text_files(contents)
+    return {
+        "configuration": configuration,
+        "experiment": experiment,
+        "shared_inputs": shared_inputs,
+        "downloaded": downloaded,
+        "extracted": extracted,
+        "links_created": links_created,
+        "shared_files_replaced": shared_files_replaced,
+        "domain_replacements": domain_replacements,
+        "axis_replacements": axis_replacements,
+        "namelists_updated": [path.name for path in contents if path.name.startswith("namelist_")],
+        "moved_file_references": moved_file_references,
+        "warnings": warnings,
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Scarica e configura gli input iniziali ORCA2_ICE_PISCES per NEMO."
+    )
+    parser.add_argument("--nemo-repo", required=True, help="Percorso del repository NEMO")
+    parser.add_argument("--configuration", required=True, choices=sorted(SUPPORTED_CONFIGURATIONS))
+    args = parser.parse_args(argv)
+    try:
+        result = prepare_initial_conditions(args.configuration, args.nemo_repo)
+    except InitializationError as error:
+        print("[ERRORE] {}".format(error), file=sys.stderr)
+        return 1
+
+    print("Input iniziali preparati per {}".format(result["experiment"]))
+    print("Configurazione: {}".format(result["configuration"]))
+    print("Download: {} | estrazioni: {}".format(
+        len(result["downloaded"]), len(result["extracted"])
+    ))
+    print("Link input creati: {} | link SHARED sostituiti: {}".format(
+        result["links_created"], len(result["shared_files_replaced"])
+    ))
+    print("Sostituzioni XML: zoom_domain={} | zoom_axis={}".format(
+        result["domain_replacements"], result["axis_replacements"]
+    ))
+    print("Riferimenti ai file fisici aggiornati: {}".format(result["moved_file_references"]))
+    print("Namelist aggiornati: {}".format(", ".join(result["namelists_updated"])))
+    for warning in result["warnings"]:
+        print("[AVVISO] {}".format(warning), file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
