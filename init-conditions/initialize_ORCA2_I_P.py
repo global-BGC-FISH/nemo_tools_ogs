@@ -174,6 +174,12 @@ def _get_namelist_assignment(path, key):
 
 
 def _decode_quoted(value, path, key):
+    """Check that a value is a string with more than two characters,
+    that the first and last characters are the same quote character,
+    and that the quote character is either a single or double quote.
+    If any of these conditions are not met, raise an InitializationError.
+    Return the value with the first and last characters removed, 
+    and any doubled quote characters replaced with a single quote character."""
     if len(value) < 2 or value[0] != value[-1] or value[0] not in ("'", '"'):
         raise InitializationError("'{}' deve essere una stringa tra virgolette in {}".format(key, path))
     quote = value[0]
@@ -181,10 +187,16 @@ def _decode_quoted(value, path, key):
 
 
 def _quote_string(value, quote):
+    """Return a string surrounded by quote characters,
+    with any existing quote characters doubled."""
     return quote + value.replace(quote, quote * 2) + quote
 
 
 def _assignment_line(assignment, value_text):
+    """Assemble a line of a namelist file 
+    from an assignment dictionary and a new value text.
+    It uses the prefix (that includes the = sign and any whitespace),
+    the new value text, the comment (if any), and the newline character(s) (if any)."""
     return (
         assignment["prefix"]
         + value_text
@@ -194,6 +206,12 @@ def _assignment_line(assignment, value_text):
 
 
 def _replace_assignment_token(lines, assignment, replacement):
+    """Use the replacement string to replace the token in the
+    value_text of an assignment dictionary, 
+    and update the corresponding line in the lines list.
+    It uses the start and end position to replace the token in the value_text,
+    the line_number to find the correct line of the list,
+    and the _assignment_line function to assemble the new line."""
     value_text = assignment["value_text"]
     value_text = (
         value_text[: assignment["start"]]
