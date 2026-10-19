@@ -334,9 +334,48 @@ def _safe_archive_members(archive, source):
         if normalized in seen:
             raise InitializationError("Elemento duplicato nell'archivio {}: {}".format(source, name))
         seen.add(normalized)
-        if not (member.isdir() or member.isfile()):
+        if not (member.isdir() or member.isfile() or member.issym() or member.islnk()):
             raise InitializationError(
                 "Tipo di elemento non supportato nell'archivio {}: {}".format(source, name)
+            )
+    for member in members:
+        if not (member.issym() or member.islnk()):
+            continue
+        linkname = member.linkname
+        link_path = PurePosixPath(linkname)
+        if (
+            not linkname
+            or "\\" in linkname
+            or link_path.is_absolute()
+            or re.match(r"^[A-Za-z]:", linkname)
+        ):
+            raise InitializationError(
+                "Destinazione link non sicura nell'archivio {}: {} -> {}".format(
+                    source, member.name, linkname
+                )
+            )
+        target_parts = list(PurePosixPath(member.name).parent.parts) if member.issym() else []
+        target_parts.extend(link_path.parts)
+        normalized_parts = []
+        for part in target_parts:
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if not normalized_parts:
+                    raise InitializationError(
+                        "Destinazione link fuori dall'archivio {}: {} -> {}".format(
+                            source, member.name, linkname
+                        )
+                    )
+                normalized_parts.pop()
+            else:
+                normalized_parts.append(part)
+        target_name = "/".join(normalized_parts)
+        if target_name not in seen:
+            raise InitializationError(
+                "Destinazione link non presente nell'archivio {}: {} -> {}".format(
+                    source, member.name, linkname
+                )
             )
     return members
 
@@ -354,8 +393,12 @@ def _extract_archive(source, destination):
         with tarfile.open(source, "r:gz") as archive:
             members = _safe_archive_members(archive, source)
             for member in members:
-                relative = PurePosixPath(member.name)
-                target = staging.joinpath(*relative.parts)
+                relative_parts = PurePosixPath(member.name).parts
+                if relative_parts and relative_parts[0] == destination.name:
+                    relative_parts = relative_parts[1:]
+                if not relative_parts:
+                    continue
+                target = staging.joinpath(*relative_parts)
                 if member.isdir():
                     target.mkdir(parents=True, exist_ok=True)
                     continue

@@ -1,4 +1,5 @@
 import os
+import io
 import sys
 import tarfile
 import tempfile
@@ -235,6 +236,44 @@ class InitializeOrcaTests(unittest.TestCase):
             with self.assertRaises(initialize.InitializationError):
                 initialize._extract_archive(archive_path, destination / "extract")
             self.assertFalse(outside.exists())
+
+    def test_archive_symlink_to_internal_file_is_extracted_as_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            archive_path = base / "links.tar.gz"
+            with tarfile.open(archive_path, "w:gz") as archive:
+                data = b"dust data"
+                target = tarfile.TarInfo("ORCA2_INPUTS_PISCES_v5.0.0/dust-data.nc")
+                target.size = len(data)
+                archive.addfile(target, io.BytesIO(data))
+                link = tarfile.TarInfo("ORCA2_INPUTS_PISCES_v5.0.0/dust.orca.nc")
+                link.type = tarfile.SYMTYPE
+                link.linkname = "dust-data.nc"
+                archive.addfile(link)
+
+            destination = base / "unpacked" / "ORCA2_INPUTS_PISCES_v5.0.0"
+            destination.parent.mkdir(parents=True)
+            self.assertTrue(initialize._extract_archive(archive_path, destination))
+            extracted_link = destination / "dust.orca.nc"
+            self.assertTrue(extracted_link.is_file())
+            self.assertFalse(extracted_link.is_symlink())
+            self.assertEqual(extracted_link.read_bytes(), b"dust data")
+
+    def test_archive_symlink_target_outside_archive_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            archive_path = base / "unsafe-link.tar.gz"
+            with tarfile.open(archive_path, "w:gz") as archive:
+                link = tarfile.TarInfo("ORCA2_INPUTS_PISCES_v5.0.0/dust.orca.nc")
+                link.type = tarfile.SYMTYPE
+                link.linkname = "../../outside.nc"
+                archive.addfile(link)
+
+            destination = base / "unpacked" / "ORCA2_INPUTS_PISCES_v5.0.0"
+            destination.parent.mkdir(parents=True)
+            with self.assertRaisesRegex(initialize.InitializationError, "fuori dall'archivio"):
+                initialize._extract_archive(archive_path, destination)
+            self.assertFalse(destination.exists())
 
     def test_missing_required_physical_archive_file_fails_before_namelist_updates(self):
         with tempfile.TemporaryDirectory() as directory:
