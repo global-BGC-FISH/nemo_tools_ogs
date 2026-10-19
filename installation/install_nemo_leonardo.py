@@ -454,8 +454,14 @@ def main():
     )
     run_cmd(cmd_arch_no_oasis, cwd=nemo_arch_dir, env_modules=False)
 
+    shutil.copy(nemo_env_path, os.path.join(nemo_arch_dir, "arch-auto.env"))
+    shutil.copy(nemo_env_no_oasis_path, os.path.join(nemo_arch_dir, "arch-auto_no_oasis.env"))
+
     print("\n=========================================================================")
     print("INSTALLAZIONE E CONFIGURAZIONE ARCHITETTURE COMPLETATA CON SUCCESSO!")
+    print("I seguenti file .env servono all'installazione del tool REBUILD_NEMO con il comando maketools:")
+    print(f" -> {os.path.join(nemo_arch_dir, 'arch-auto.env')}")
+    print(f" -> {os.path.join(nemo_arch_dir, 'arch-auto_no_oasis.env')}")
     print("I seguenti file di architettura sono stati generati correttamente in:")
     print(f" -> {os.path.join(nemo_arch_dir, 'arch-auto.fcm')}")
     print(f" -> {os.path.join(nemo_arch_dir, 'arch-auto_no_oasis.fcm')}")
