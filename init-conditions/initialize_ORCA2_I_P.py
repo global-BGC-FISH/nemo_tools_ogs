@@ -110,6 +110,26 @@ def _line_parts(line):
 
 
 def _find_assignments(lines, path, key):
+    """Find all assignments of a given key in a namelist file.
+    Create a regex pattern that matches the key followed by an equals sign and a value 
+    (see the two pairs of parentheses in the pattern).
+    For each line of the file, 
+    remove any trailing newline characters - function _line_parts,
+    split the line into code and comment - function _split_fortran_comment, 
+    check if the code matches the pattern - function re.match.
+    If a match is found, 
+    extract the value text and 
+    extract the start and end positions - function _value_bounds.
+    Return a list of dictionaries containing:
+      line number,
+      prefix,
+      value text,
+      start position,
+      end position,
+      token,
+      comment,
+      newline 
+    for each assignment found."""
     pattern = re.compile(r"^(\s*{}\s*=\s*)(.*)$".format(re.escape(key)), re.IGNORECASE)
     found = []
     for line_number, line in enumerate(lines):
@@ -136,6 +156,10 @@ def _find_assignments(lines, path, key):
 
 
 def _find_assignment(lines, path, key):
+    """Find a single assignment of a given key in a namelist file.
+    Call _find_assignments to get a list of all assignments of the key.
+    If the list does not contain exactly one assignment, raise an InitializationError.
+    Return the single assignment found (dictionary)."""
     found = _find_assignments(lines, path, key)
     if len(found) != 1:
         raise InitializationError(
@@ -646,6 +670,11 @@ def _build_namelist_updates(experiment, physical_root):
 
 
 def _validate_experiment(repo, configuration):
+    """Check that the configuration is supported by the script;
+    check that the experiment directory an its two parent directories are not symlinks;
+    check that the SHARED directory is not a symlink;
+    check that the experiment directory exists and contains the required files;
+    check that the SHARED directory exists."""
     if configuration not in SUPPORTED_CONFIGURATIONS:
         raise InitializationError(
             "Configurazione non supportata: {}. Scegliere {}".format(
