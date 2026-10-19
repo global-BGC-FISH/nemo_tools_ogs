@@ -383,10 +383,18 @@ def _safe_archive_members(archive, source):
 def _extract_archive(source, destination):
     if destination.exists():
         if destination.is_symlink():
-            raise InitializationError("La destinazione di estrazione non può essere un link: {}".format(destination))
-        if not destination.is_dir():
-            raise InitializationError("Destinazione estrazione non directory: {}".format(destination))
-        return False
+            print("[INFO] La destinazione di estrazione è un link simbolico: {}".format(destination))
+            destination.unlink()
+        elif not destination.is_dir():
+            print("[INFO] La destinazione esiste ma non è una directory: {}".format(destination))
+            destination.unlink()
+        elif ((destination / destination.name).is_dir() or (destination / destination.name).is_symlink()):
+            print("[INFO] Rilevate due directory annidate con nome '{}': {}".format(
+                destination.name, destination.resolve()
+            ))
+            shutil.rmtree(destination)
+        else:
+            return False
 
     staging = Path(tempfile.mkdtemp(prefix=".{}-".format(destination.name), dir=str(destination.parent)))
     try:
