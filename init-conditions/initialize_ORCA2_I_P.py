@@ -168,11 +168,6 @@ def _find_assignment(lines, path, key):
     return found[0]
 
 
-def _get_namelist_assignment(path, key):
-    assignment = _find_assignment(_read_text(path).splitlines(keepends=True), path, key)
-    return assignment["token"], assignment["comment"]
-
-
 def _decode_quoted(value, path, key):
     """Check that a value is a string with more than two characters,
     that the first and last characters are the same quote character,
@@ -237,6 +232,9 @@ def _comment_assignments(lines, path, key, marker, expected_count):
 
 
 def _set_directory_value(lines, path, assignment, expected_directory):
+    """Removes quotes from the token of an assignment dictionary,
+    checks that the current value is either the expected directory or the experiment directory with or without a leading './',
+    and replaces the token with the expected directory surrounded by the original quote character."""
     current = _decode_quoted(assignment["token"], path, "cn_dir")
     expected_without_dot = expected_directory[2:] if expected_directory.startswith("./") else expected_directory
     if current not in ("./", ".", expected_directory, expected_without_dot):
@@ -248,10 +246,11 @@ def _set_directory_value(lines, path, assignment, expected_directory):
 
 
 def _set_named_string(lines, path, key, expected_value):
+    """Finds a single assignment of a given key in a namelist file,
+    removes quotes from the token of the assignment,
+    checks that the current value is either the expected value or the expected value without a leading './',
+    and replaces the token with the expected value surrounded by the original quote character."""
     assignment = _find_assignment(lines, path, key)
-    original_token, original_comment = _get_namelist_assignment(path, key)
-    if (original_token, original_comment) != (assignment["token"], assignment["comment"]):
-        raise InitializationError("Assegnazione '{}' modificata durante la preparazione di {}".format(key, path))
     current = _decode_quoted(assignment["token"], path, key)
     expected_without_dot = expected_value[2:] if expected_value.startswith("./") else expected_value
     if current not in (expected_value, expected_without_dot, "ORCA_R2_zps_domcfg"):
