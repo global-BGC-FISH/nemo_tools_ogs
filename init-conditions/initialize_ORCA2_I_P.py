@@ -43,7 +43,6 @@ TRACER_ASSIGNMENTS = {
 }
 MOVED_PHYSICAL_FILES = (
     "sali_ref_clim_monthly.nc",
-    "resto.nc",
     "eddy_viscosity_3D.nc",
     "eddy_viscosity_2D.nc",
 )
