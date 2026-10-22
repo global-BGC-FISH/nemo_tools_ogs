@@ -692,7 +692,7 @@ def _ensure_xml_variable(variable_definition, variable_id, variable_type, value,
     return 1
 
 
-def _update_launcher_xml(configuration, experiment):
+def _update_iodef_filedef_oce_xml(configuration, experiment):
     iodef_path = experiment / "iodef.xml"
     file_def_path = experiment / "file_def_nemo-oce.xml"
     for path in (iodef_path, file_def_path):
@@ -915,14 +915,14 @@ def prepare_run_settings_launcher(configuration, nemo_repo, cluster):
         print("Percorso launcher esistente non sicuro: {}".format(launcher_path))
         launcher_path.unlink()
 
-    xml_contents, xml_changes = _update_launcher_xml(configuration, experiment)
+    xml_contents, xml_changes = _update_iodef_filedef_oce_xml(configuration, experiment)
     launcher_text = _launcher_content(configuration, cluster)
     try:
         executable_link.symlink_to(link_target)
+        launcher_updated = _write_executable(launcher_path, launcher_text)
         link_created = executable_link.is_symlink()
         if xml_contents:
             _commit_text_files(xml_contents)
-        launcher_updated = _write_executable(launcher_path, launcher_text)
     except OSError as error:
         raise InitializationError("Impossibile preparare i file di esecuzione: {}".format(error)) from error
 
