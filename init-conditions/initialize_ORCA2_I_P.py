@@ -9,11 +9,13 @@ import stat
 import sys
 import tarfile
 import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 from urllib.request import urlopen
 
 
 SUPPORTED_CONFIGURATIONS = {"ORCA2_ICE_PISCES", "X3_ORCA2_ICE_PISCES"}
+SUPPORTED_CLUSTERS = {"leonardo", "g100"}
 ARCHIVES = {
     "ORCA2_ICE_v5.0.0": (
         "https://gws-access.jasmin.ac.uk/public/nemo/sette_inputs/"
@@ -612,6 +614,323 @@ def _commit_text_files(contents):
                 pass
 
 
+def _xml_context(root, context_id, path):
+    contexts = [node for node in root.findall("context") if node.get("id") == context_id]
+    if len(contexts) != 1:
+        raise InitializationError(
+            "Atteso un solo context id='{}' in {}; trovati {}".format(
+                context_id, path, len(contexts)
+            )
+        )
+    return contexts[0]
+
+
+def _xml_child(parent, tag, attribute, value, path):
+    matches = [node for node in parent.findall(tag) if node.get(attribute) == value]
+    if len(matches) != 1:
+        raise InitializationError(
+            "Atteso un solo elemento <{} {}='{}'> in {}; trovati {}".format(
+                tag, attribute, value, path, len(matches)
+            )
+        )
+    return matches[0]
+
+
+def _load_xml(path):
+    try:
+        content = _read_text(path)
+        parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
+        root = ET.fromstring(content, parser=parser)
+    except (OSError, ET.ParseError) as error:
+        raise InitializationError("XML non leggibile o non valido in {}: {}".format(path, error)) from error
+    return content, root
+
+
+def _serialize_xml(content, root):
+    serialized = ET.tostring(root, encoding="unicode")
+    prefix = re.match(
+        r"\A\s*(?:<\?xml[^?]*\?>\s*)?(?:<!--.*?-->\s*)*",
+        content,
+        flags=re.DOTALL,
+    )
+    return (prefix.group(0) if prefix else "") + serialized
+
+
+def _set_xml_text(element, value):
+    if (element.text or "").strip() == value:
+        return False
+    element.text = value
+    return True
+
+
+def _ensure_xml_variable(variable_definition, variable_id, variable_type, value, path):
+    matches = [
+        node for node in variable_definition.findall("variable")
+        if node.get("id") == variable_id
+    ]
+    if len(matches) > 1:
+        raise InitializationError(
+            "Variabile '{}' duplicata in {}".format(variable_id, path)
+        )
+    if matches:
+        variable = matches[0]
+        if variable.get("type") != variable_type:
+            raise InitializationError(
+                "Tipo inatteso per la variabile '{}' in {}".format(variable_id, path)
+            )
+        return int(_set_xml_text(variable, value))
+
+    variable = ET.Element("variable", {"id": variable_id, "type": variable_type})
+    variable.text = value
+    children = list(variable_definition)
+    if children:
+        variable.tail = children[-1].tail or "\n      "
+    else:
+        variable_definition.text = (variable_definition.text or "") + "\n      "
+        variable.tail = "\n      "
+    variable_definition.append(variable)
+    return 1
+
+
+def _update_launcher_xml(configuration, experiment):
+    iodef_path = experiment / "iodef.xml"
+    file_def_path = experiment / "file_def_nemo-oce.xml"
+    for path in (iodef_path, file_def_path):
+        if path.is_symlink() or not path.is_file():
+            raise InitializationError(
+                "File XML mancante o link non sicuro in EXP00: {}".format(path)
+            )
+
+    iodef_content, iodef_root = _load_xml(iodef_path)
+    xios_context = _xml_context(iodef_root, "xios", iodef_path)
+    variable_definitions = xios_context.findall("variable_definition")
+    if len(variable_definitions) != 1:
+        raise InitializationError(
+            "Atteso un solo <variable_definition> nel context xios in {}; trovati {}".format(
+                iodef_path, len(variable_definitions)
+            )
+        )
+    variable_definition = variable_definitions[0]
+    xml_changes = {}
+
+    if configuration == "ORCA2_ICE_PISCES":
+        oasis_variables = [
+            node for node in variable_definition.findall("variable")
+            if node.get("id") == "oasis_codes_id"
+        ]
+        if len(oasis_variables) > 1:
+            raise InitializationError("Variabile 'oasis_codes_id' duplicata in {}".format(iodef_path))
+        if oasis_variables:
+            oasis_variable = oasis_variables[0]
+            children = list(variable_definition)
+            index = children.index(oasis_variable)
+            if index:
+                previous = children[index - 1]
+                previous.tail = (previous.tail or "") + (oasis_variable.tail or "")
+            else:
+                variable_definition.text = (variable_definition.text or "") + (oasis_variable.tail or "")
+            variable_definition.remove(oasis_variable)
+            xml_changes["oasis_codes_id_removed"] = 1
+        else:
+            xml_changes["oasis_codes_id_removed"] = 0
+
+        xml_changes["variables_updated"] = sum(
+            (
+                _ensure_xml_variable(variable_definition, "print_file", "bool", "true", iodef_path),
+                _ensure_xml_variable(variable_definition, "log_memory", "bool", "true", iodef_path),
+            )
+        )
+    else:
+        parameter_groups = [
+            node for node in variable_definition.findall("variable_group")
+            if node.get("id") == "parameters"
+        ]
+        if len(parameter_groups) != 1:
+            raise InitializationError(
+                "Atteso un solo variable_group id='parameters' in {}; trovati {}".format(
+                    iodef_path, len(parameter_groups)
+                )
+            )
+        server_variable = _xml_child(
+            parameter_groups[0], "variable", "id", "using_server2", iodef_path
+        )
+        if server_variable.get("type") != "bool":
+            raise InitializationError("using_server2 deve essere di tipo bool in {}".format(iodef_path))
+        xml_changes["using_server2"] = int(_set_xml_text(server_variable, "true"))
+
+        pool_definitions = xios_context.findall("pool_definition")
+        if len(pool_definitions) != 1:
+            raise InitializationError(
+                "Atteso un solo <pool_definition> nel context xios in {}; trovati {}".format(
+                    iodef_path, len(pool_definitions)
+                )
+            )
+        pool = _xml_child(pool_definitions[0], "pool", "name", "Opool", iodef_path)
+        xml_changes["nprocs"] = int(pool.get("nprocs") != "8")
+        pool.set("nprocs", "8")
+        gatherer_changes = 0
+        for service_name in ("tgatherer", "igatherer", "ugatherer", "pgatherer"):
+            service = _xml_child(pool, "service", "name", service_name, iodef_path)
+            gatherer_changes += int(service.get("nprocs") != "1")
+            service.set("nprocs", "1")
+        xml_changes["gatherer_nprocs"] = gatherer_changes
+
+    file_def_content, file_def_root = _load_xml(file_def_path)
+    monthly_group = _xml_child(file_def_root, "file_group", "id", "oce_1m", file_def_path)
+    enablement_changes = 0
+    for tag, element_id in (("file_group", "oce_1m"), ("file", "file11"), ("file", "file12")):
+        if tag == "file_group":
+            element = monthly_group
+        else:
+            element = _xml_child(monthly_group, tag, "id", element_id, file_def_path)
+        enablement_changes += int(element.get("enabled") != ".FALSE.")
+        element.set("enabled", ".FALSE.")
+    xml_changes["file_enablement"] = enablement_changes
+
+    contents = {}
+    updated_iodef = _serialize_xml(iodef_content, iodef_root)
+    updated_file_def = _serialize_xml(file_def_content, file_def_root)
+    if updated_iodef != iodef_content:
+        contents[iodef_path] = updated_iodef
+    if updated_file_def != file_def_content:
+        contents[file_def_path] = updated_file_def
+    return contents, xml_changes
+
+
+def _launcher_content(configuration, cluster):
+    account, partition = {
+        "leonardo": ("OGS23_PRACE_IT_1", "dcgp_usr_pro"),
+        "g100": ("OGS23_PRACE_IT", "g100_usr_prod"),
+    }[cluster]
+    if configuration == "ORCA2_ICE_PISCES":
+        return """#!/bin/bash
+#SBATCH --job-name=nemo_4cpu
+#SBATCH --nodes=1
+#SBATCH --ntasks=4
+#SBATCH --cpus-per-task=1
+#SBATCH --threads-per-core=1
+#SBATCH --mem=100GB
+#SBATCH -t 03:00:00
+#SBATCH --account={account}
+#SBATCH --partition={partition}
+#SBATCH --qos=normal
+#SBATCH --out=nemo_4cpu.out
+#SBATCH --err=nemo_4cpu.err
+
+ROOTDIR="$(dirname "$(dirname "$(dirname "$(dirname "$(pwd -P)")")")")"
+ulimit -s "unlimited"
+echo "$SLURM_CPUS_PER_TASK"
+export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
+export OMP_PROC_BIND=true
+
+module purge
+source "$ROOTDIR/nemo_env_no_oasis.sh"
+mpirun -n 4 ./nemo
+""".format(account=account, partition=partition)
+    return """#!/bin/bash
+#SBATCH --job-name=nemo_32cpu_dtc
+#SBATCH --nodes=1
+#SBATCH --ntasks=32
+#SBATCH --cpus-per-task=1
+#SBATCH --threads-per-core=1
+#SBATCH --mem=100GB
+#SBATCH -t 01:00:00
+#SBATCH --account={account}
+#SBATCH --partition={partition}
+#SBATCH --qos=normal
+#SBATCH --out=nemo_32cpu_dtc.out
+#SBATCH --err=nemo_32cpu_dtc.err
+
+ROOTDIR="$(dirname "$(dirname "$(dirname "$(dirname "$(pwd -P)")")")")"
+ulimit -s "unlimited"
+echo "$SLURM_CPUS_PER_TASK"
+export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
+export OMP_PROC_BIND=true
+
+module purge
+source "$ROOTDIR/nemo_env_no_oasis.sh"
+mpirun -np 24 ./nemo : -np 8 ./xios_server.exe
+""".format(account=account, partition=partition)
+
+
+def _write_executable(path, content):
+    descriptor, temporary_name = tempfile.mkstemp(prefix=".{}-".format(path.name), dir=str(path.parent))
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as stream:
+            stream.write(content)
+        os.chmod(temporary_name, 0o755)
+        os.replace(temporary_name, path)
+    except OSError as error:
+        try:
+            os.unlink(temporary_name)
+        except OSError:
+            pass
+        raise InitializationError("Impossibile creare launcher {}: {}".format(path, error)) from error
+
+
+def prepare_run_settings_launcher(configuration, nemo_repo, cluster):
+    """Prepare XIOS XML settings, the server link, and a cluster launcher."""
+    if configuration not in SUPPORTED_CONFIGURATIONS:
+        raise InitializationError("Configurazione non supportata: {}".format(configuration))
+    if cluster not in SUPPORTED_CLUSTERS:
+        raise InitializationError(
+            "Cluster non supportato: {}. Scegliere {}".format(
+                cluster, ", ".join(sorted(SUPPORTED_CLUSTERS))
+            )
+        )
+    repo = Path(nemo_repo).expanduser().resolve()
+    if not repo.is_dir():
+        raise InitializationError("Repository NEMO non trovato: {}".format(repo))
+    experiment = repo / "cfgs" / configuration / "EXP00"
+    if not experiment.is_dir() or experiment.is_symlink():
+        raise InitializationError("Directory esperimento non trovata o non sicura: {}".format(experiment))
+
+    executable = repo.parent / "xios_no_oasis" / "bin" / "xios_server.exe"
+    if not executable.is_file():
+        raise InitializationError("Eseguibile XIOS senza OASIS non trovato: {}".format(executable))
+    executable_link = experiment / "xios_server.exe"
+    link_target = "../../../../xios_no_oasis/bin/xios_server.exe"
+    if executable_link.is_symlink():
+        current_target = (experiment / os.readlink(executable_link)).resolve()
+        if current_target != executable.resolve():
+            raise InitializationError("Link esistente punta a un eseguibile diverso: {}".format(executable_link))
+    elif executable_link.exists():
+        raise InitializationError("Percorso esistente non sovrascritto: {}".format(executable_link))
+
+    launcher_name = (
+        "submit_nemo.slurm" if configuration == "ORCA2_ICE_PISCES" else "submit_nemo_dtc.slurm"
+    )
+    launcher_path = experiment / launcher_name
+    if launcher_path.is_symlink() or (launcher_path.exists() and not launcher_path.is_file()):
+        raise InitializationError("Percorso launcher esistente non sicuro: {}".format(launcher_path))
+
+    xml_contents, xml_changes = _update_launcher_xml(configuration, experiment)
+    launcher_text = _launcher_content(configuration, cluster)
+    launcher_updated = not launcher_path.is_file() or _read_text(launcher_path) != launcher_text
+    link_created = not executable_link.is_symlink()
+    try:
+        if link_created:
+            executable_link.symlink_to(link_target)
+        if xml_contents:
+            _commit_text_files(xml_contents)
+        if launcher_updated:
+            _write_executable(launcher_path, launcher_text)
+        elif not os.access(str(launcher_path), os.X_OK):
+            os.chmod(launcher_path, 0o755)
+            launcher_updated = True
+    except OSError as error:
+        raise InitializationError("Impossibile preparare i file di esecuzione: {}".format(error)) from error
+
+    return {
+        "experiment": experiment,
+        "cluster": cluster,
+        "xios_link_created": link_created,
+        "launcher": launcher_path,
+        "launcher_updated": launcher_updated,
+        "xml_changes": xml_changes,
+    }
+
+
 def _build_namelist_updates(experiment, physical_root):
     contents = {}
     warnings = []
@@ -774,9 +1093,13 @@ def main(argv=None):
     )
     parser.add_argument("--nemo-repo", required=True, help="Percorso del repository NEMO")
     parser.add_argument("--configuration", required=True, choices=sorted(SUPPORTED_CONFIGURATIONS))
+    parser.add_argument("--cluster", required=True, choices=sorted(SUPPORTED_CLUSTERS))
     args = parser.parse_args(argv)
     try:
         result = prepare_initial_conditions(args.configuration, args.nemo_repo)
+        launcher_result = prepare_run_settings_launcher(
+            args.configuration, args.nemo_repo, args.cluster
+        )
     except InitializationError as error:
         print("[ERRORE] {}".format(error), file=sys.stderr)
         return 1
@@ -794,6 +1117,10 @@ def main(argv=None):
     ))
     print("Riferimenti ai file fisici aggiornati: {}".format(result["moved_file_references"]))
     print("Namelist aggiornati: {}".format(", ".join(result["namelists_updated"])))
+    print("Cluster: {}".format(launcher_result["cluster"]))
+    print("Link XIOS creato: {}".format(launcher_result["xios_link_created"]))
+    print("Launcher aggiornato: {}".format(launcher_result["launcher"]))
+    print("Modifiche XML launcher: {}".format(launcher_result["xml_changes"]))
     for warning in result["warnings"]:
         print("[AVVISO] {}".format(warning), file=sys.stderr)
     return 0
