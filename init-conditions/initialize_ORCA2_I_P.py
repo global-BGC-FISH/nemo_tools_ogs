@@ -854,6 +854,12 @@ mpirun -np 24 ./nemo : -np 8 ./xios_server.exe
 
 
 def _write_executable(path, content):
+    if path.is_file() and _read_text(path) == content:
+        if os.access(str(path), os.X_OK):
+            return False
+        os.chmod(path, 0o755)
+        return True
+
     descriptor, temporary_name = tempfile.mkstemp(prefix=".{}-".format(path.name), dir=str(path.parent))
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as stream:
@@ -866,6 +872,7 @@ def _write_executable(path, content):
         except OSError:
             pass
         raise InitializationError("Impossibile creare launcher {}: {}".format(path, error)) from error
+    return True
 
 
 def prepare_run_settings_launcher(configuration, nemo_repo, cluster):
@@ -893,31 +900,29 @@ def prepare_run_settings_launcher(configuration, nemo_repo, cluster):
     if executable_link.is_symlink():
         current_target = (experiment / os.readlink(executable_link)).resolve()
         if current_target != executable.resolve():
-            raise InitializationError("Link esistente punta a un eseguibile diverso: {}".format(executable_link))
-    elif executable_link.exists():
-        raise InitializationError("Percorso esistente non sovrascritto: {}".format(executable_link))
+            print("Link esistente punta a un eseguibile diverso: {}".format(executable_link))
+        print("Il link esistente verrà sovrascritto: {}".format(executable_link))
+        executable_link.unlink()
+    if executable_link.is_file():
+        print("Il file esistente verrà sovrascritto: {}".format(executable_link))
+        executable_link.unlink()
 
     launcher_name = (
         "submit_nemo.slurm" if configuration == "ORCA2_ICE_PISCES" else "submit_nemo_dtc.slurm"
     )
     launcher_path = experiment / launcher_name
     if launcher_path.is_symlink() or (launcher_path.exists() and not launcher_path.is_file()):
-        raise InitializationError("Percorso launcher esistente non sicuro: {}".format(launcher_path))
+        print("Percorso launcher esistente non sicuro: {}".format(launcher_path))
+        launcher_path.unlink()
 
     xml_contents, xml_changes = _update_launcher_xml(configuration, experiment)
     launcher_text = _launcher_content(configuration, cluster)
-    launcher_updated = not launcher_path.is_file() or _read_text(launcher_path) != launcher_text
-    link_created = not executable_link.is_symlink()
     try:
-        if link_created:
-            executable_link.symlink_to(link_target)
+        executable_link.symlink_to(link_target)
+        link_created = executable_link.is_symlink()
         if xml_contents:
             _commit_text_files(xml_contents)
-        if launcher_updated:
-            _write_executable(launcher_path, launcher_text)
-        elif not os.access(str(launcher_path), os.X_OK):
-            os.chmod(launcher_path, 0o755)
-            launcher_updated = True
+        launcher_updated = _write_executable(launcher_path, launcher_text)
     except OSError as error:
         raise InitializationError("Impossibile preparare i file di esecuzione: {}".format(error)) from error
 
