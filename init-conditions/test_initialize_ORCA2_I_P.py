@@ -98,10 +98,19 @@ class InitializeOrcaTests(unittest.TestCase):
                 if not source.is_file():
                     continue
                 destination = destination_root / source.relative_to(source_root)
+                moved_destination = (
+                    experiment / source.name
+                    if name == "ORCA2_ICE_v5.0.0" and source.name in initialize.MOVED_PHYSICAL_FILES
+                    else None
+                )
+                if moved_destination is not None and moved_destination.exists():
+                    continue
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 if destination.exists():
                     continue
                 destination.write_bytes(source.read_bytes())
+                if moved_destination is not None:
+                    destination.replace(moved_destination)
                 created += 1
         return created
 
@@ -136,7 +145,6 @@ class InitializeOrcaTests(unittest.TestCase):
                 self.assertEqual(len(downloads), 2)
                 self.assertEqual(result["domain_replacements"], 128)
                 self.assertEqual(result["axis_replacements"], 1)
-                self.assertEqual(result["moved_file_references"], 4)
                 physical_link = experiment / "ORCA2_ICE_v5.0.0" / "forcing.dat"
                 pisces_link = experiment / "ORCA2_INPUTS_PISCES_v5.0.0" / "data_DIC_nomask.nc"
                 if symlinks_supported:
@@ -156,6 +164,11 @@ class InitializeOrcaTests(unittest.TestCase):
                     (experiment / "namelist_top_cfg").read_text(),
                 )
                 self.assertEqual((shared / "namelist_cfg").read_text(), shared_files["namelist_cfg"])
+                for filename in initialize.MOVED_PHYSICAL_FILES:
+                    moved_link = experiment / filename
+                    self.assertTrue(moved_link.is_symlink() if symlinks_supported else moved_link.is_file())
+                    self.assertFalse((experiment / "ORCA2_ICE_v5.0.0" / filename).exists())
+                    self.assertIn(filename, (experiment / "namelist_ref").read_text(encoding="utf-8"))
                 for filename in initialize.MOVED_PHYSICAL_FILES:
                     self.assertTrue(
                         (root / "shared_sette_inputs" / "ORCA2_ICE_v5.0.0" / filename).is_file()
@@ -221,6 +234,51 @@ class InitializeOrcaTests(unittest.TestCase):
                 ),
             )
 
+    def test_input_link_creation_moves_existing_physical_symlink(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            source_root = base / "source"
+            source_root.mkdir()
+            source = source_root / initialize.MOVED_PHYSICAL_FILES[0]
+            source.write_text("physical input", encoding="ascii")
+            experiment = base / "EXP00"
+            destination_root = experiment / "ORCA2_ICE_v5.0.0"
+            destination_root.mkdir(parents=True)
+            nested_link = destination_root / source.name
+            try:
+                nested_link.symlink_to(os.path.relpath(str(source), str(destination_root)))
+            except OSError:
+                self.skipTest("Symbolic links are unavailable")
+
+            count = initialize._create_input_links(
+                experiment, {"ORCA2_ICE_v5.0.0": source_root}
+            )
+
+            moved_link = experiment / source.name
+            self.assertEqual(count, 1)
+            self.assertTrue(moved_link.is_symlink())
+            self.assertEqual(moved_link.resolve(), source.resolve())
+            self.assertFalse(nested_link.exists())
+
+    def test_input_link_creation_preserves_conflicting_experiment_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            source_root = base / "source"
+            source_root.mkdir()
+            filename = initialize.MOVED_PHYSICAL_FILES[0]
+            (source_root / filename).write_text("archive input", encoding="ascii")
+            experiment = base / "EXP00"
+            experiment.mkdir()
+            conflict = experiment / filename
+            conflict.write_text("user data", encoding="ascii")
+
+            with self.assertRaisesRegex(initialize.InitializationError, "non sovrascritto"):
+                initialize._create_input_links(
+                    experiment, {"ORCA2_ICE_v5.0.0": source_root}
+                )
+
+            self.assertEqual(conflict.read_text(encoding="ascii"), "user data")
+
     def test_archive_path_traversal_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -274,21 +332,6 @@ class InitializeOrcaTests(unittest.TestCase):
             with self.assertRaisesRegex(initialize.InitializationError, "fuori dall'archivio"):
                 initialize._extract_archive(archive_path, destination)
             self.assertFalse(destination.exists())
-
-    def test_missing_required_physical_archive_file_fails_before_namelist_updates(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            _, experiment, _, _ = self._make_experiment(root, "ORCA2_ICE_PISCES")
-            physical_root = root / "ORCA2_ICE_v5.0.0"
-            physical_root.mkdir()
-            for filename in initialize.MOVED_PHYSICAL_FILES[:-1]:
-                (physical_root / filename).write_text("input", encoding="ascii")
-            original = (experiment / "namelist_cfg").read_text(encoding="utf-8")
-
-            with self.assertRaisesRegex(initialize.InitializationError, "eddy_viscosity_2D.nc"):
-                initialize._build_namelist_updates(experiment, physical_root)
-
-            self.assertEqual((experiment / "namelist_cfg").read_text(encoding="utf-8"), original)
 
     def test_conflicting_input_file_is_not_overwritten(self):
         with tempfile.TemporaryDirectory() as directory:

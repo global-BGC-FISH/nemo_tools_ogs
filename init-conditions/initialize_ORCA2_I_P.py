@@ -320,27 +320,6 @@ def _update_tracer_assignment(lines, path, key, path_indexes, directory):
     lines[assignment["line_number"]] = _assignment_line(assignment, value_text)
 
 
-def _prefix_moved_file_references(lines, path, names):
-    changed = 0
-    for line_number, line in enumerate(lines):
-        line_content, newline = _line_parts(line)
-        code, comment = _split_fortran_comment(line_content)
-        literals = _string_literals(code, path, "file path")
-        replacements = []
-        for start, end, value, quote in literals:
-            basename = PurePosixPath(value.replace("\\", "/")).name
-            if basename not in names:
-                continue
-            expected = "./ORCA2_ICE_v5.0.0/" + basename
-            if value != expected:
-                replacements.append((start, end, _quote_string(expected, quote)))
-                changed += 1
-        for start, end, replacement in reversed(replacements):
-            code = code[:start] + replacement + code[end:]
-        lines[line_number] = code + comment + newline
-    return changed
-
-
 def _download_archive(url, destination):
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=".{}-".format(destination.name), dir=str(destination.parent)
@@ -510,6 +489,29 @@ def _create_input_links(experiment, roots):
                 raise InitializationError("Elemento input non regolare: {}".format(source))
             relative = source.relative_to(source_root)
             destination = destination_root / relative
+            move_to_experiment = name == "ORCA2_ICE_v5.0.0" and source.name in MOVED_PHYSICAL_FILES
+            moved_destination = experiment / source.name if move_to_experiment else None
+            if move_to_experiment:
+                if moved_destination.is_symlink():
+                    if moved_destination.resolve() != source.resolve():
+                        raise InitializationError(
+                            "Link esistente con destinazione diversa: {}".format(moved_destination)
+                        )
+                    if destination.is_symlink():
+                        if destination.resolve() != source.resolve():
+                            raise InitializationError(
+                                "Link esistente con destinazione diversa: {}".format(destination)
+                            )
+                        destination.unlink()
+                    elif destination.exists():
+                        raise InitializationError(
+                            "File esistente, non sovrascritto: {}".format(destination)
+                        )
+                    continue
+                if moved_destination.exists():
+                    raise InitializationError(
+                        "File esistente, non sovrascritto: {}".format(moved_destination)
+                    )
             current = destination_root
             for part in relative.parts[:-1]:
                 current = current / part
@@ -518,6 +520,18 @@ def _create_input_links(experiment, roots):
                 current.mkdir(exist_ok=True)
             if destination.is_symlink():
                 if destination.resolve() == source.resolve():
+                    if move_to_experiment:
+                        moved_target = os.path.relpath(str(source), str(experiment))
+                        try:
+                            moved_destination.symlink_to(moved_target)
+                            destination.unlink()
+                        except OSError as error:
+                            raise InitializationError(
+                                "Impossibile spostare il link simbolico {} in {}: {}".format(
+                                    destination, moved_destination, error
+                                )
+                            ) from error
+                        created += 1
                     continue
                 raise InitializationError("Link esistente con destinazione diversa: {}".format(destination))
             if destination.exists():
@@ -528,6 +542,17 @@ def _create_input_links(experiment, roots):
             except OSError as error:
                 raise InitializationError("Impossibile creare il link simbolico {}: {}".format(destination, error)) from error
             created += 1
+            if move_to_experiment:
+                moved_target = os.path.relpath(str(source), str(experiment))
+                try:
+                    moved_destination.symlink_to(moved_target)
+                    destination.unlink()
+                except OSError as error:
+                    raise InitializationError(
+                        "Impossibile spostare il link simbolico {} in {}: {}".format(
+                            destination, moved_destination, error
+                        )
+                    ) from error
     return created
 
 
@@ -936,9 +961,8 @@ def prepare_run_settings_launcher(configuration, nemo_repo, cluster):
     }
 
 
-def _build_namelist_updates(experiment, physical_root):
+def _build_namelist_updates(experiment):
     contents = {}
-    warnings = []
 
     cfg_path = experiment / "namelist_cfg"
     cfg_lines = _read_text(cfg_path).splitlines(keepends=True)
@@ -982,32 +1006,7 @@ def _build_namelist_updates(experiment, physical_root):
             )
     contents[top_path] = "".join(top_lines)
 
-    resolved_names = set()
-    for filename in MOVED_PHYSICAL_FILES:
-        matches = [path for path in physical_root.rglob(filename) if path.is_file()]
-        if len(matches) != 1:
-            raise InitializationError(
-                "Attesa una sola copia di {} nell'archivio fisico; trovate {}".format(
-                    filename, len(matches)
-                )
-            )
-            continue
-        resolved_names.add(filename)
-    if resolved_names:
-        moved_changes = 0
-        for path in sorted(experiment.glob("namelist_*ref")):
-            lines = _read_text(path).splitlines(keepends=True)
-            changed = _prefix_moved_file_references(lines, path, resolved_names)
-            if changed:
-                contents[path] = "".join(lines)
-                moved_changes += changed
-        for filename in sorted(resolved_names):
-            if not any(filename in contents[path] for path in contents):
-                warnings.append("{}: nessun riferimento trovato nei namelist_*ref".format(filename))
-    else:
-        moved_changes = 0
-
-    return contents, warnings, moved_changes
+    return contents
 
 
 def _validate_experiment(repo, configuration):
@@ -1070,9 +1069,7 @@ def prepare_initial_conditions(configuration, nemo_repo, downloader=None):
         domain_path, "zoom_domain", "extract_domain", 128
     )
     axis_content, axis_replacements = _replace_xml_tokens(axis_path, "zoom_axis", "extract_axis", 1)
-    contents, warnings, moved_file_references = _build_namelist_updates(
-        experiment, roots["ORCA2_ICE_v5.0.0"]
-    )
+    contents = _build_namelist_updates(experiment)
     contents[domain_path] = domain_content
     contents[axis_path] = axis_content
     _commit_text_files(contents)
@@ -1087,8 +1084,6 @@ def prepare_initial_conditions(configuration, nemo_repo, downloader=None):
         "domain_replacements": domain_replacements,
         "axis_replacements": axis_replacements,
         "namelists_updated": [path.name for path in contents if path.name.startswith("namelist_")],
-        "moved_file_references": moved_file_references,
-        "warnings": warnings,
     }
 
 
@@ -1120,14 +1115,11 @@ def main(argv=None):
     print("Sostituzioni XML: zoom_domain={} | zoom_axis={}".format(
         result["domain_replacements"], result["axis_replacements"]
     ))
-    print("Riferimenti ai file fisici aggiornati: {}".format(result["moved_file_references"]))
     print("Namelist aggiornati: {}".format(", ".join(result["namelists_updated"])))
     print("Cluster: {}".format(launcher_result["cluster"]))
     print("Link XIOS creato: {}".format(launcher_result["xios_link_created"]))
     print("Launcher aggiornato: {}".format(launcher_result["launcher"]))
     print("Modifiche XML launcher: {}".format(launcher_result["xml_changes"]))
-    for warning in result["warnings"]:
-        print("[AVVISO] {}".format(warning), file=sys.stderr)
     return 0
 
 
