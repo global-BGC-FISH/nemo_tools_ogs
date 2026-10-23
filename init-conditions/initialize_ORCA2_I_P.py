@@ -42,6 +42,7 @@ TRACER_ASSIGNMENTS = {
     "sn_trccbc": ((1, 2, 5, 7, 10, 14, 23), (0,)),
 }
 MOVED_PHYSICAL_FILES = (
+    "resto.nc",
     "sali_ref_clim_monthly.nc",
     "eddy_viscosity_3D.nc",
     "eddy_viscosity_2D.nc",
@@ -823,7 +824,7 @@ def _update_iodef_filedef_oce_xml(configuration, experiment):
 
 def _launcher_content(configuration, cluster):
     account, partition = {
-        "leonardo": ("OGS23_PRACE_IT_1", "dcgp_usr_pro"),
+        "leonardo": ("OGS23_PRACE_IT_1", "dcgp_usr_prod"),
         "g100": ("OGS23_PRACE_IT", "g100_usr_prod"),
     }[cluster]
     if configuration == "ORCA2_ICE_PISCES":
