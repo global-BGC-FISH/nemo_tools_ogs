@@ -1,5 +1,43 @@
 #!/usr/bin/env python3
-"""Prepare ORCA2 physical and PISCES initial-condition inputs for NEMO."""
+"""Prepare ORCA2 physical and PISCES initial-condition inputs for NEMO.
+<NEMO_ROOT> directory must contain all the repositories
+<NEMO_ROOT>/shared_sette_inputs is the directory of the shared input files
+<NEMO_ROOT>/cfgs/<CONFIGURATION>/EXP00 is the experiment directory to be prepared
+This script does the following steps:
+1. Check that the experiment directory is valid and the SHARED directory contains the expected files
+   (xml and namelist files of XIOS and NEMO input parameters).
+   FUNCTION: _validate_experiment
+2. Download and extract the ORCA2_ICE_v5.0.0 and ORCA2_INPUTS_PISCES_v5.0.0 archives 
+   if they are not already present in the shared_sette_inputs directory.
+   FUNCTION: _ensure_archives
+3. Create symbolic links to the extracted files in the experiment directory, 
+   in directories named ORCA2_ICE_v5.0.0 and ORCA2_INPUTS_PISCES_v5.0.0. 
+   Four physical files (resto.nc, sali_ref_clim_monthly.nc, eddy_viscosity_3D.nc, eddy_viscosity_2D.nc) 
+   need symbolic links in the experiment directory itself, not in the ORCA2_ICE_v5.0.0 subdirectory. 
+   FUNCTION: _create_input_links
+4. Replace symbolic links to shared xml and namelist files with actual copies of the files, for safety.
+   FUNCTION: _replace_shared_symlinks
+5. Update the domain_def_nemo.xml and axis_def_nemo.xml files to replace the XML tag names 
+   zoom_domain and zoom_axis with the extract_domain and extract_axis, respectively
+   (used in the last XIOS version).
+   FUNCTION: _replace_xml_tokens
+6. Write the NEMO input parameter files (namelist files) to set the cn_dir values to the correct directories,
+   (modified files into the experiment directory): namelist_cfg, namelist_ref, namelist_pisces_ref, namelist_top_cfg
+   FUNCTION: _build_namelist_updates, _commit_text_files
+7. Check that the input configuration and cluster are supported by this script.
+8. Create a link to xios_server.exe in the experiment directory, using the XIOS installation which is not compiled with OASIS support.
+9. Create the content of the launcher script (file .slurm) depending on the configuration and cluster.
+   FUNCTION: _launcher_content, _write_executable
+10.Update the iodef.xml file to use the appropriate number of MPI processes for NEMO and XIOS, 
+   to activate the second XIOS server and to deactivate the OASIS support.
+   Update the file_def_nemo-oce.xml file to deactivate (disable) the diagnostic 2D and 3D maps 
+   that use grid_ptr_T_2D, grid_ptr_T_3D, grid_ptr_W_3D
+   (this avoids a known issue during XIOS initialization)
+   FUNCTION: _update_iodef_filedef_oce_xml, _commit_text_files
+FUNCTION prepare_initial_conditions - execute the points 1-6 in order and return a summary of the actions performed.
+FUNCTION prepare_run_settings_launcher - execute the points 7-10 in order and return a summary of the actions performed.
+
+   """
 
 import argparse
 import os
@@ -939,9 +977,10 @@ def prepare_run_settings_launcher(configuration, nemo_repo, cluster):
     if launcher_path.is_symlink() or (launcher_path.exists() and not launcher_path.is_file()):
         print("Percorso launcher esistente non sicuro: {}".format(launcher_path))
         launcher_path.unlink()
-
-    xml_contents, xml_changes = _update_iodef_filedef_oce_xml(configuration, experiment)
     launcher_text = _launcher_content(configuration, cluster)
+    
+    xml_contents, xml_changes = _update_iodef_filedef_oce_xml(configuration, experiment)
+
     try:
         executable_link.symlink_to(link_target)
         launcher_updated = _write_executable(launcher_path, launcher_text)
