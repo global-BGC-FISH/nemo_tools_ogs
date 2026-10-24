@@ -416,15 +416,18 @@ def prepare_restart(architecture, nemo_repo, experiment_path, ntstep_to_add=None
         if not output_paths[suffix].is_file():
             raise RestartError("Il rebuild non ha generato il file atteso: {}".format(output_paths[suffix]))
 
-    ref_updates = {
+    cfg_updates = {
         "nn_it000": str(original_itend + 1),
         "nn_itend": str(original_itend + increment),
+    }
+    ref_updates = {
         "ln_rstart": ".true.",
         "nn_rstctl": "2",
         "cn_ocerst_in": '"{}"'.format(stems[""]),
         "cn_icbrst_in": '"{}"'.format(stems["_icb"]),
     }
     namelist_contents = {
+        paths["namelist_cfg"]: _updated_namelist(paths["namelist_cfg"], cfg_updates),
         paths["namelist_ref"]: _updated_namelist(paths["namelist_ref"], ref_updates),
         paths["namelist_ice_ref"]: _updated_namelist(
             paths["namelist_ice_ref"], {"cn_icerst_in": '"{}"'.format(stems["_ice"])}
