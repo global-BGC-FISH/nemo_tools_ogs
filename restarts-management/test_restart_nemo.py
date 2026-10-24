@@ -66,8 +66,8 @@ class RestartNemoTests(unittest.TestCase):
                 binary_dir.mkdir(parents=True, exist_ok=True)
                 for relative in restart_nemo.REBUILD_EXECUTABLES:
                     (repo / relative).touch()
-            elif command[0] == "./tools/REBUILD_NEMO/rebuild_nemo":
-                (repo / (command[1] + ".nc")).write_text("rebuilt", encoding="utf-8")
+            elif command[0] == "bash" and command[1] == "-c":
+                (repo / (command[5] + ".nc")).write_text("rebuilt", encoding="utf-8")
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         return run
@@ -88,9 +88,16 @@ class RestartNemoTests(unittest.TestCase):
         self.assertEqual(result["new_nn_it000"], 121)
         self.assertEqual(result["new_nn_itend"], 145)
         self.assertEqual(result["mpi_processes"], 2)
-        rebuild_calls = [call for call in calls if "rebuild_nemo" in call[0]]
+        rebuild_calls = [call for call in calls if call[0] == "bash" and call[1] == "-c"]
         self.assertEqual(len(rebuild_calls), 4)
-        self.assertEqual([call[1].rsplit("_restart", 1)[-1] for call in rebuild_calls], ["_ice", "_icb", "_trc", ""])
+        self.assertEqual(
+            [call[2] for call in rebuild_calls],
+            ['source ./arch/arch-auto_no_oasis.env && exec "$@"'] * 4,
+        )
+        self.assertEqual(
+            [call[5].rsplit("_restart", 1)[-1] for call in rebuild_calls],
+            ["_ice", "_icb", "_trc", ""],
+        )
         self.assertTrue((experiment / "EXP00_00000120_restart.nc").is_file())
         self.assertEqual(
             (experiment / "namelist_ref").read_text(encoding="utf-8"),
@@ -166,7 +173,7 @@ class RestartNemoTests(unittest.TestCase):
             stdout.getvalue(),
         )
         self.assertIn(output.name, stdout.getvalue())
-        self.assertEqual(len([call for call in calls if "rebuild_nemo" in call[0]]), 4)
+        self.assertEqual(len([call for call in calls if call[0] == "bash" and call[1] == "-c"]), 4)
         self.assertEqual(output.read_text(encoding="utf-8"), "rebuilt")
 
     def test_missing_build_binary_rebuilds_toolchain(self):

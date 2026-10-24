@@ -382,7 +382,15 @@ def prepare_restart(architecture, nemo_repo, experiment_path, ntstep_to_add=None
 
     for suffix in RESTART_FAMILIES:
         relative_prefix = (relative_experiment / stems[suffix]).as_posix()
-        command = ["./tools/REBUILD_NEMO/rebuild_nemo", relative_prefix, str(mpi_processes)]
+        command = [
+            "bash",
+            "-c",
+            'source ./arch/arch-{}.env && exec "$@"'.format(architecture),
+            "restart_nemo",
+            "./tools/REBUILD_NEMO/rebuild_nemo",
+            relative_prefix,
+            str(mpi_processes),
+        ]
         _run_command(command, repo, runner, "Rebuild {}".format(stems[suffix]))
         if not output_paths[suffix].is_file():
             raise RestartError("Il rebuild non ha generato il file atteso: {}".format(output_paths[suffix]))
