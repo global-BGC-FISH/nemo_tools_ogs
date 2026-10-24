@@ -28,7 +28,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-POLL_SECONDS = 600
+POLL_SECONDS = 300
 ITERATIONS = 10
 RESTART_SCRIPT = Path(__file__).resolve().with_name("restart_nemo.py")
 
@@ -103,7 +103,7 @@ def main(argv=None):
     parser.add_argument("--experiment", required=True, type=Path, help="Experiment (EXP00) directory")
     parser.add_argument("--iterations", type=int, default=ITERATIONS, help="Number of loops (default 10)")
     parser.add_argument("--poll-seconds", type=int, default=POLL_SECONDS,
-                        help="Seconds between job checks (default 600)")
+                        help="Seconds between job checks (default 300)")
     args = parser.parse_args(argv)
 
     if not args.nemo_repo.is_dir():
