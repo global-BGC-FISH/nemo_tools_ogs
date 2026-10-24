@@ -12,8 +12,8 @@ List of the operations of the prepare_restart() function:
 3. Read the current iteration number and MPI process count from the ocean.output file.
    FUNCTION: _read_mpi_process_count()
 4. Determine the increment for the next iteration.
-   If the increment is not provided as an input argument, 
-   it will be extracted from the comment of nn_itend in namelist_ref.
+    If the increment is not provided, namelist_ref must contain nn_it000 = 1
+    and nn_itend = 5840; nn_itend is then used as the increment.
    FUNCTION: _get_step_increment()
 5. Check for the existence of the required restart files for each MPI rank,
    check for the existence of the stitched output files, and report if they will be overwritten.
@@ -221,14 +221,35 @@ def _get_step_increment(ntstep_to_add, namelist_ref):
             raise RestartError("ntstep_to_add deve essere un intero positivo")
         return increment
 
-    _, comment = _get_namelist_assignment(namelist_ref, "nn_itend")
-    match = re.search(r"\([^)]*\bstd\s+(\d+)[^)]*\)", comment, re.IGNORECASE)
-    if not match or int(match.group(1)) <= 0:
+    increment_ref = namelist_ref.parent / "tstep_increment_ref"
+    if increment_ref.is_file():
+        try:
+            lines = increment_ref.read_text(encoding="utf-8").splitlines()
+        except OSError as error:
+            raise RestartError("Impossibile leggere {}: {}".format(increment_ref, error)) from error
+        if len(lines) != 1 or not re.fullmatch(r"\d+", lines[0].strip()):
+            raise RestartError(
+                "{} deve contenere una sola riga con un numero intero".format(increment_ref)
+            )
+        nn_itend = int(lines[0].strip())
+        if nn_itend != 5840:
+            raise RestartError(
+                "Valore non valido in {}: richiesto 5840, trovato {}".format(increment_ref, nn_itend)
+            )
+        return nn_itend
+
+    nn_it000 = _read_integer_assignment(namelist_ref, "nn_it000")
+    nn_itend = _read_integer_assignment(namelist_ref, "nn_itend")
+    if nn_it000 != 1 or nn_itend != 5840:
         raise RestartError(
-            "Impossibile ricavare ntstep_to_add dal commento std di nn_itend in {}; "
-            "specificare --ntstep-to-add".format(namelist_ref)
+            "Impossibile ricavare ntstep_to_add da {}; richiesti nn_it000 = 1 e "
+            "nn_itend = 5840; specificare --ntstep-to-add".format(namelist_ref)
         )
-    return int(match.group(1))
+    try:
+        increment_ref.write_text("{}\n".format(nn_itend), encoding="utf-8")
+    except OSError as error:
+        raise RestartError("Impossibile creare {}: {}".format(increment_ref, error)) from error
+    return nn_itend
 
 
 def _run_command(command, repo, runner, description):

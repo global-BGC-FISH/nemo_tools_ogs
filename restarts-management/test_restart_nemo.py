@@ -115,16 +115,56 @@ class RestartNemoTests(unittest.TestCase):
             'ln_rsttr = .true.\ncn_trcrst_in = "EXP00_00000120_restart_trc"\n',
         )
 
-    def test_absolute_path_and_comment_step_increment(self):
+    def test_absolute_path_and_fixed_namelist_step_increment(self):
         repo, experiment = self.make_repository(mpi_processes=1)
+        namelist_ref = experiment / "namelist_ref"
+        namelist_ref.write_text(
+            "nn_it000 = 1\nnn_itend = 5840 ! comment value std 40 is ignored\n"
+            "ln_rstart = .false.\nnn_rstctl = 0\n"
+            "cn_ocerst_in = 'old'\ncn_icbrst_in = 'old'\n! keep this comment\n",
+            encoding="utf-8",
+        )
         calls = []
 
         result = restart_nemo.prepare_restart(
             "auto", repo, experiment, runner=self.successful_runner(repo, calls)
         )
 
-        self.assertEqual(result["ntstep_to_add"], 40)
-        self.assertEqual(result["new_nn_itend"], 160)
+        self.assertEqual(result["ntstep_to_add"], 5840)
+        self.assertEqual(result["new_nn_itend"], 5960)
+        self.assertEqual((experiment / "tstep_increment_ref").read_text(encoding="utf-8"), "5840\n")
+
+    def test_existing_increment_ref_is_used_and_must_equal_5840(self):
+        repo, experiment = self.make_repository(mpi_processes=1)
+        namelist_ref = experiment / "namelist_ref"
+        increment_ref = experiment / "tstep_increment_ref"
+        increment_ref.write_text("5840\n", encoding="utf-8")
+
+        self.assertEqual(restart_nemo._get_step_increment(None, namelist_ref), 5840)
+
+        increment_ref.write_text("40\n", encoding="utf-8")
+        with self.assertRaisesRegex(restart_nemo.RestartError, "richiesto 5840"):
+            restart_nemo._get_step_increment(None, namelist_ref)
+
+    def test_existing_increment_ref_must_contain_one_integer_row(self):
+        repo, experiment = self.make_repository(mpi_processes=1)
+        namelist_ref = experiment / "namelist_ref"
+        increment_ref = experiment / "tstep_increment_ref"
+        increment_ref.write_text("5840\nextra\n", encoding="utf-8")
+
+        with self.assertRaisesRegex(restart_nemo.RestartError, "una sola riga"):
+            restart_nemo._get_step_increment(None, namelist_ref)
+
+    def test_default_increment_rejects_unexpected_namelist_values(self):
+        repo, experiment = self.make_repository(mpi_processes=1)
+        runner = Mock()
+
+        with self.assertRaisesRegex(restart_nemo.RestartError, "nn_it000 = 1 e nn_itend = 5840"):
+            restart_nemo.prepare_restart(
+                "auto", repo, experiment, runner=runner
+            )
+
+        runner.assert_not_called()
 
     def test_rebuild_commands_run_from_nemo_repository(self):
         repo, experiment = self.make_repository(mpi_processes=1)
