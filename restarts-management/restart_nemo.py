@@ -416,6 +416,13 @@ def prepare_restart(architecture, nemo_repo, experiment_path, ntstep_to_add=None
         if not output_paths[suffix].is_file():
             raise RestartError("Il rebuild non ha generato il file atteso: {}".format(output_paths[suffix]))
 
+    for suffix in RESTART_FAMILIES:
+        for rank in range(mpi_processes):
+            label = "{:04d}".format(rank)
+            file_path = experiment / "{}_{}.nc".format(stems[suffix], label)
+            if file_path.is_file():
+                file_path.unlink()
+
     cfg_updates = {
         "nn_it000": str(original_itend + 1),
         "nn_itend": str(original_itend + increment),

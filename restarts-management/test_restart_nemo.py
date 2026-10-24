@@ -20,7 +20,7 @@ class RestartNemoTests(unittest.TestCase):
         experiment.mkdir(parents=True)
 
         (experiment / "namelist_cfg").write_text(
-            "cn_exp = 'EXP00'\nnn_itend = 120\n", encoding="utf-8"
+            "cn_exp = 'EXP00'\nnn_it000 = 1\nnn_itend = 120\n", encoding="utf-8"
         )
         (experiment / "ocean.output").write_text(
             "Number of mpi processes: {}\n".format(mpi_processes), encoding="utf-8"
@@ -99,12 +99,26 @@ class RestartNemoTests(unittest.TestCase):
             ["_ice", "_icb", "_trc", ""],
         )
         self.assertTrue((experiment / "EXP00_00000120_restart.nc").is_file())
+        for suffix in restart_nemo.RESTART_FAMILIES:
+            for rank in range(2):
+                self.assertFalse(
+                    (
+                        experiment
+                        / "EXP00_00000120_restart{}_{}.nc".format(
+                            suffix, "{:04d}".format(rank)
+                        )
+                    ).exists()
+                )
         self.assertEqual(
             (experiment / "namelist_ref").read_text(encoding="utf-8"),
-            "nn_it000 = 121\nnn_itend = 145 ! last time step (std 40)\n"
+            "nn_it000 = 1\nnn_itend = 120 ! last time step (std 40)\n"
             "ln_rstart = .true.\nnn_rstctl = 2\n"
             'cn_ocerst_in = "EXP00_00000120_restart"\n'
             'cn_icbrst_in = "EXP00_00000120_restart_icb"\n! keep this comment\n',
+        )
+        self.assertEqual(
+            (experiment / "namelist_cfg").read_text(encoding="utf-8"),
+            "cn_exp = 'EXP00'\nnn_it000 = 121\nnn_itend = 145\n",
         )
         self.assertEqual(
             (experiment / "namelist_ice_ref").read_text(encoding="utf-8"),
