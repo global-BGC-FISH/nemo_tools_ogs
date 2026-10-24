@@ -1,5 +1,31 @@
 #!/usr/bin/env python3
-"""Rebuild classic NetCDF NEMO restart files and prepare continuation namelists."""
+"""Rebuild classic NetCDF NEMO restart files and prepare continuation namelists.
+Prepares the restart files for a given NEMO experiment if the configuration is supported.
+SUPPORTED CONFIGURATIONS = {"ORCA2_ICE_PISCES", "X3_ORCA2_ICE_PISCES"}.
+List of the operations of the prepare_restart() function:
+0. Validate the input arguments and check for the existence of required files.
+   FUNCTION: _resolve_experiment()
+1. Read the experiment directory from the namelist_cfg file
+   FUNCTION: _get_namelist_assignment() and _decode_namelist_string()
+2. Read the final iteration number from the namelist_cfg file.
+   FUNCTION: _read_integer_assignment()
+3. Read the current iteration number and MPI process count from the ocean.output file.
+   FUNCTION: _read_mpi_process_count()
+4. Determine the increment for the next iteration.
+   If the increment is not provided as an input argument, 
+   it will be extracted from the comment of nn_itend in namelist_ref.
+   FUNCTION: _get_step_increment()
+5. Check for the existence of the required restart files for each MPI rank,
+   check for the existence of the stitched output files, and report if they will be overwritten.
+6. Check for the existence of the rebuild_nemo script and build it if necessary.
+   FUNCTION: _ensure_rebuild_tools()
+7. Run the rebuild_nemo script for each restart family to generate the stitched output files.
+   FUNCTION: _run_command()
+8. Update the namelist_ref, namelist_ice_ref, and namelist_top_ref files with the new iteration numbers and restart file names.
+   FUNCTION: _commit_namelists() and _updated_namelist()
+
+This script is intended to be run from the command line, but the main functionality is also available through the prepare_restart() function.
+"""
 
 import argparse
 import os
@@ -75,6 +101,10 @@ def _value_bounds(value_text, path, key):
 
 
 def _find_assignment(lines, path, key):
+    """ Find the assignment of a key in a namelist file. 
+    Returning the line number, prefix, value text, start and end indices of the value, the token, and any comment.
+    If the key is not found or found multiple times, raise RestartError.
+    """
     pattern = re.compile(r"^(\s*{}\s*=\s*)(.*)$".format(re.escape(key)), re.IGNORECASE)
     found = []
     for line_number, line in enumerate(lines):
@@ -342,9 +372,20 @@ def prepare_restart(architecture, nemo_repo, experiment_path, ntstep_to_add=None
             )
         )
 
+    if runner is None:
+        runner = subprocess.run
+
     rebuild_script = repo / "tools/REBUILD_NEMO/rebuild_nemo"
     if not rebuild_script.is_file():
-        raise RestartError("Script rebuild_nemo non trovato: {}".format(rebuild_script))
+        print("Script rebuild_nemo non trovato: {}. Il tool verrà costruito se mancante.".format(rebuild_script))
+    rebuilt_tools = _ensure_rebuild_tools(repo, architecture, runner)
+
+    for suffix in RESTART_FAMILIES:
+        relative_prefix = (relative_experiment / stems[suffix]).as_posix()
+        command = ["./tools/REBUILD_NEMO/rebuild_nemo", relative_prefix, str(mpi_processes)]
+        _run_command(command, repo, runner, "Rebuild {}".format(stems[suffix]))
+        if not output_paths[suffix].is_file():
+            raise RestartError("Il rebuild non ha generato il file atteso: {}".format(output_paths[suffix]))
 
     ref_updates = {
         "nn_it000": str(original_itend + 1),
@@ -364,16 +405,6 @@ def prepare_restart(architecture, nemo_repo, experiment_path, ntstep_to_add=None
             {"ln_rsttr": ".true.", "cn_trcrst_in": '"{}"'.format(stems["_trc"])},
         ),
     }
-
-    if runner is None:
-        runner = subprocess.run
-    rebuilt_tools = _ensure_rebuild_tools(repo, architecture, runner)
-    for suffix in RESTART_FAMILIES:
-        relative_prefix = (relative_experiment / stems[suffix]).as_posix()
-        command = ["./tools/REBUILD_NEMO/rebuild_nemo", relative_prefix, str(mpi_processes)]
-        _run_command(command, repo, runner, "Rebuild {}".format(stems[suffix]))
-        if not output_paths[suffix].is_file():
-            raise RestartError("Il rebuild non ha generato il file atteso: {}".format(output_paths[suffix]))
 
     _commit_namelists(namelist_contents)
     return {
