@@ -119,6 +119,23 @@ class RestartNemoTests(unittest.TestCase):
         self.assertEqual(result["ntstep_to_add"], 40)
         self.assertEqual(result["new_nn_itend"], 160)
 
+    def test_rebuild_commands_run_from_nemo_repository(self):
+        repo, experiment = self.make_repository(mpi_processes=1)
+        calls = []
+        working_directories = []
+        successful_runner = self.successful_runner(repo, calls)
+
+        def runner(command, cwd, capture_output, text):
+            working_directories.append(Path(cwd))
+            return successful_runner(command, cwd, capture_output, text)
+
+        restart_nemo.prepare_restart(
+            "auto", repo, "cfgs/ORCA2_ICE_PISCES/EXP00", 10, runner=runner
+        )
+
+        self.assertTrue(working_directories)
+        self.assertTrue(all(directory == repo.resolve() for directory in working_directories))
+
     def test_missing_rank_file_stops_before_running_commands(self):
         repo, experiment = self.make_repository(mpi_processes=1)
         (experiment / "EXP00_00000120_restart_trc_0000.nc").unlink()
