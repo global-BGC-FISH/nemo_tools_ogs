@@ -75,6 +75,17 @@ class RestartNemoTests(unittest.TestCase):
     def test_full_restart_supports_relative_path_and_updates_namelists(self):
         repo, experiment = self.make_repository(configuration="X3_ORCA2_ICE_PISCES")
         calls = []
+        kept_trajectory = experiment / "trajectory_icebergs_00010101-00020101_0000.nc"
+        removed_trajectory = experiment / "trajectory_icebergs_00010101-00020101_0001.nc"
+        removed_trajectory_other_dates = experiment / "trajectory_icebergs_19990101-20000101_0001.nc"
+        out_of_range_trajectory = experiment / "trajectory_icebergs_00010101-00020101_0002.nc"
+        for trajectory in (
+            kept_trajectory,
+            removed_trajectory,
+            removed_trajectory_other_dates,
+            out_of_range_trajectory,
+        ):
+            trajectory.touch()
 
         result = restart_nemo.prepare_restart(
             "auto_no_oasis",
@@ -88,6 +99,10 @@ class RestartNemoTests(unittest.TestCase):
         self.assertEqual(result["new_nn_it000"], 121)
         self.assertEqual(result["new_nn_itend"], 145)
         self.assertEqual(result["mpi_processes"], 2)
+        self.assertTrue(kept_trajectory.is_file())
+        self.assertFalse(removed_trajectory.exists())
+        self.assertFalse(removed_trajectory_other_dates.exists())
+        self.assertTrue(out_of_range_trajectory.is_file())
         rebuild_calls = [call for call in calls if call[0] == "bash" and call[1] == "-c"]
         self.assertEqual(len(rebuild_calls), 4)
         self.assertEqual(

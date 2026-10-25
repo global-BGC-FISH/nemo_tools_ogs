@@ -446,6 +446,16 @@ def prepare_restart(architecture, nemo_repo, experiment_path, ntstep_to_add=None
     }
 
     _commit_namelists(namelist_contents)
+    
+    for rank in range(1, mpi_processes):
+        label = "{:04d}".format(rank)
+        for file_path in experiment.glob(
+            "trajectory_icebergs_????????-????????_{}.nc".format(label)
+        ):
+            if re.fullmatch(r"trajectory_icebergs_\d{8}-\d{8}_\d{4}\.nc", file_path.name):
+                if file_path.is_file():
+                    file_path.unlink()
+
     return {
         "experiment": experiment,
         "cn_exp": cn_exp,
