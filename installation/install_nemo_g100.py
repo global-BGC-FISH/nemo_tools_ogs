@@ -423,8 +423,47 @@ def main():
     )
     run_cmd(cmd_arch_no_oasis, cwd=nemo_arch_dir, env_modules=False)
 
+    # ---------------------------------------------------------------------------
+    # 7. Copy of the shell scripts to load modules and set environment variables for NEMO compilation
+    #    in the <nemo_dir>/arch directory, for use with the compilation of NEMO or the REBUILD_NEMO tool.
+    # ---------------------------------------------------------------------------
+
     shutil.copy(nemo_env_path, os.path.join(nemo_arch_dir, "arch-auto.env"))
     shutil.copy(nemo_env_no_oasis_path, os.path.join(nemo_arch_dir, "arch-auto_no_oasis.env"))
+
+    # ---------------------------------------------------------------------------
+    # 8. Aggiunta flag key_xios3 per la configurazione ORCA2_ICE_PISCES (se mancante)
+    #    e aggiunta della configurazione X3_ORCA2_ICE_PISCES in ref_cfgs.txt (se mancante)
+    # ---------------------------------------------------------------------------
+
+    cpp_file = os.path.join(
+        nemo_dir, "cfgs", "ORCA2_ICE_PISCES", "cpp_ORCA2_ICE_PISCES.fcm"
+    )
+    with open(cpp_file, "r", newline="") as f:
+        cpp_lines = f.readlines()
+    if len(cpp_lines) != 1:
+        raise RuntimeError("Expected exactly one line in {}".format(cpp_file))
+    if "key_xios3" not in cpp_lines[0].split():
+        line_ending = "\r\n" if cpp_lines[0].endswith("\r\n") else (
+            "\n" if cpp_lines[0].endswith("\n") else ""
+        )
+        cpp_lines[0] = cpp_lines[0].rstrip("\r\n") + " key_xios3" + line_ending
+        with open(cpp_file, "w", newline="") as f:
+            f.writelines(cpp_lines)
+
+    ref_cfgs_file = os.path.join(nemo_dir, "cfgs", "ref_cfgs.txt")
+    with open(ref_cfgs_file, "r") as f:
+        ref_cfg_lines = f.readlines()
+    ref_cfg_names = []
+    for line in ref_cfg_lines:
+        fields = line.split()
+        if fields:
+            ref_cfg_names.append(fields[0])
+    if "X3_ORCA2_ICE_PISCES" not in ref_cfg_names:
+        with open(ref_cfgs_file, "a") as f:
+            if ref_cfg_lines and not ref_cfg_lines[-1].endswith(("\n", "\r")):
+                f.write(os.linesep)
+            f.write("X3_ORCA2_ICE_PISCES OCE TOP ICE NST ABL" + os.linesep)
 
     print("\n=========================================================================")
     print("INSTALLAZIONE E CONFIGURAZIONE ARCHITETTURE COMPLETATA CON SUCCESSO SU G100!")
