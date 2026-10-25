@@ -84,11 +84,15 @@ def wait_for_job(job_id, poll_seconds):
 
 
 def run_restart(args):
-    command = [
-        sys.executable, str(RESTART_SCRIPT),
+    restart_command = [
+        "python3", str(RESTART_SCRIPT),
         "--architecture", args.architecture,
         "--nemo-repo", str(args.nemo_repo),
         "--experiment", str(args.experiment),
+    ]
+    command = [
+        "bash", "-lc", 'module load python/3.11.7 && exec "$@"',
+        "manage_restart", *restart_command,
     ]
     log("Running: " + " ".join(command))
     return subprocess.run(command).returncode
