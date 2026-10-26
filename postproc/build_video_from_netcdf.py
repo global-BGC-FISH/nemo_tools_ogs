@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""Build a frame sequence and optional video from NetCDF outputs.
+
+The script scans an experiment directory for NetCDF files matching the pattern
+ORCA2_<timefreq>_<datestart>_<dateend>_<label>.nc, validates the ordering and
+presence of the requested variable, and renders 2D maps from each time slice.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+from netCDF4 import Dataset
+
+SUPPORTED_CONFIGURATIONS = ("X3_ORCA2_ICE_PISCES", "ORCA2_ICE_PISCES")
+SUPPORTED_TIMEFREQS = {"1y", "1m", "2m", "5d", "1d", "15d"}
+SUPPORTED_LABELS = (
+    "ptrc_T",
+    "diad_T",
+    "grid_T",
+    "grid_U",
+    "grid_W",
+    "icemod",
+    "scalar",
+    "bioscalar",
+    "SBC_scalar",
+)
+FILENAME_RE = re.compile(
+    r"^ORCA2_(?P<timefreq>[^_]+)_(?P<datestart>\d{8})_(?P<dateend>\d{8})_(?P<label>.+)\.nc$"
+)
+TIME_LIKE_DIM_NAMES = {"time", "time_counter", "t", "record", "nitime", "nt", "time_counter"}
+SPATIAL_DIM_NAMES = {"x", "y", "longitude", "latitude", "lon", "lat", "nav_lon", "nav_lat", "nx", "ny"}
+
+
+def parse_date_yyyymmdd(value):
+    try:
+        return date(int(value[0:4]), int(value[4:6]), int(value[6:8]))
+    except ValueError as exc:  # pragma: no cover - defensive validation
+        raise ValueError(f"Invalid date value {value!r}; expected YYYYMMDD") from exc
+
+
+def validate_experiment_path(exppath):
+    exppath = Path(exppath).expanduser().resolve()
+    if not exppath.is_dir():
+        raise FileNotFoundError(f"Experiment directory does not exist: {exppath}")
+    if not any(part in SUPPORTED_CONFIGURATIONS for part in exppath.parts):
+        raise ValueError(
+            "Experiment directory path must contain one of: "
+            + ", ".join(SUPPORTED_CONFIGURATIONS)
+        )
+    return exppath
+
+
+def collect_matching_files(exppath, timefreq, label):
+    if timefreq not in SUPPORTED_TIMEFREQS:
+        raise ValueError(f"Unsupported time frequency: {timefreq}. Allowed values: {sorted(SUPPORTED_TIMEFREQS)}")
+    if label not in SUPPORTED_LABELS:
+        raise ValueError(f"Unsupported label: {label}. Allowed values: {SUPPORTED_LABELS}")
+
+    files = []
+    for path in sorted(Path(exppath).iterdir()):
+        if not path.is_file() or path.suffix.lower() != ".nc":
+            continue
+        match = FILENAME_RE.fullmatch(path.name)
+        if match is None:
+            continue
+        if match.group("timefreq") != timefreq or match.group("label") != label:
+            continue
+        files.append(path)
+
+    files.sort(key=lambda item: parse_date_yyyymmdd(FILENAME_RE.fullmatch(item.name).group("datestart")))
+    return files
+
+
+def dataset_loader(path):
+    return Dataset(path, mode="r")
+
+
+def validate_file_sequence(files, outvar, loader=dataset_loader):
+    if not files:
+        raise ValueError("No NetCDF files matched the requested experiment/timefreq/label combination.")
+
+    previous_end = None
+    previous_path = None
+    previous_end_value = None
+    for index, path in enumerate(files):
+        dataset = loader(path)
+        try:
+            if outvar not in dataset.variables:
+                raise ValueError(f"File {path.name} does not contain variable {outvar!r}.")
+        finally:
+            if hasattr(dataset, "close"):
+                dataset.close()
+
+        match = FILENAME_RE.fullmatch(path.name)
+        if match is None:
+            raise ValueError(f"File name is not in the expected pattern: {path.name}")
+        datestart_value = match.group("datestart")
+        dateend_value = match.group("dateend")
+
+        if index > 0:
+            current_start = parse_date_yyyymmdd(datestart_value)
+            expected_previous_end = previous_end + timedelta(days=1)
+            if current_start != expected_previous_end:
+                raise ValueError(
+                    "File sequence continuity check failed: "
+                    f"previous dateend {previous_end_value} + 1 day must equal current datestart "
+                    f"{datestart_value}; got {path.name} after {previous_path.name}."
+                )
+
+        previous_end = parse_date_yyyymmdd(dateend_value)
+        previous_end_value = dateend_value
+        previous_path = path
+
+    return None
+
+
+def _infer_spatial_slice(array, variable_name, dims):
+    if array.ndim == 2:
+        return array
+
+    dims = list(dims)
+    time_index = None
+    for axis, dim in enumerate(dims):
+        if dim.lower() in TIME_LIKE_DIM_NAMES or dim.lower().startswith("time"):
+            time_index = axis
+            break
+
+    if time_index is not None:
+        time_slices = []
+        for index in range(array.shape[time_index]):
+            selection = np.take(array, index, axis=time_index)
+            selected = np.asarray(selection)
+            if selected.ndim == 2:
+                time_slices.append(selected)
+                continue
+            time_slices.append(np.squeeze(selected))
+        return time_slices
+
+    if array.ndim >= 3:
+        selection = np.asarray(array)
+        for axis in range(selection.ndim):
+            if axis not in (selection.ndim - 2, selection.ndim - 1):
+                selection = np.take(selection, 0, axis=axis)
+                break
+        return np.squeeze(selection)
+
+    return np.squeeze(array)
+
+
+def _format_title(variable, long_name, units, datestart, dateend):
+    long_name = str(long_name).strip() if long_name else variable
+    units = str(units).strip() if units else "unknown"
+    return f"{long_name} [{units}] ({datestart} -> {dateend})"
+
+
+def render_map(array, title, out_path, cmap="viridis"):
+    plt.figure(figsize=(10, 6), facecolor="white")
+    ax = plt.axes()
+    image = ax.imshow(np.ma.masked_invalid(np.asarray(array)), cmap=cmap, origin="lower")
+    ax.set_title(title)
+    ax.set_xlabel("x")
+    ax.set_ylabel("y")
+    plt.colorbar(image, ax=ax, shrink=0.8)
+    plt.tight_layout()
+    plt.savefig(out_path, dpi=200, bbox_inches="tight")
+    plt.close()
+
+
+def build_frames(exppath, timefreq, label, outvar, output_dir):
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    frames = []
+    for file_path in collect_matching_files(exppath, timefreq, label):
+        with Dataset(file_path, mode="r") as dataset:
+            if outvar not in dataset.variables:
+                raise ValueError(f"File {file_path.name} does not contain variable {outvar!r}.")
+            variable = dataset.variables[outvar]
+            long_name = getattr(variable, "long_name", "")
+            units = getattr(variable, "units", "")
+
+            match = FILENAME_RE.fullmatch(file_path.name)
+            if match is None:
+                raise ValueError(f"File name is not valid: {file_path.name}")
+            datestart = match.group("datestart")
+            dateend = match.group("dateend")
+
+            array = np.asarray(variable[:])
+            if array.ndim == 0:
+                raise ValueError(f"Variable {outvar!r} in {file_path.name} is scalar and cannot be rendered as a 2D map.")
+
+            slices = _infer_spatial_slice(array, outvar, getattr(variable, "dimensions", ()))
+            if isinstance(slices, np.ndarray):
+                slices = [slices]
+
+            for index, slice_data in enumerate(slices):
+                frame_name = f"{file_path.stem}_{index:03d}.png"
+                frame_path = output_dir / frame_name
+                title = _format_title(outvar, long_name, units, datestart, dateend)
+                if len(slices) > 1:
+                    title = f"{title} [time {index}]"
+                render_map(slice_data, title, frame_path)
+                frames.append(frame_path)
+
+    return frames
+
+
+def _ffmpeg_available():
+    try:
+        subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, check=False)
+        return True
+    except OSError:
+        return False
+
+
+def build_video(frames, output_video, fps=4):
+    if not frames:
+        raise ValueError("No frames were generated. Nothing to compile into a video.")
+    if not _ffmpeg_available():
+        raise RuntimeError("ffmpeg is required to create an MP4 video from the generated frames.")
+
+    output_video = Path(output_video)
+    output_video.parent.mkdir(parents=True, exist_ok=True)
+    frame_pattern = str(Path(frames[0]).parent / "*.png")
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-framerate",
+            str(fps),
+            "-pattern_type",
+            "glob",
+            "-i",
+            frame_pattern,
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(output_video),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return output_video
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--exppath", required=True, help="Full path to the experiment directory")
+    parser.add_argument("--timefreq", required=True, help="Sampling interval, e.g. 1y, 1m, 2m, 5d, 1d, 15d")
+    parser.add_argument("--label", required=True, help="NetCDF family label, e.g. ptrc_T")
+    parser.add_argument("--outvar", required=True, help="Variable to extract from each file")
+    parser.add_argument("--output-dir", default=None, help="Directory where PNG frames will be saved")
+    parser.add_argument("--video-file", default=None, help="Optional MP4 output path")
+    parser.add_argument("--fps", type=int, default=4, help="Frames-per-second used for the MP4 export")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    exppath = validate_experiment_path(args.exppath)
+    files = collect_matching_files(exppath, args.timefreq, args.label)
+    validate_file_sequence(files, args.outvar)
+
+    output_dir = Path(args.output_dir) if args.output_dir else exppath / "video_frames"
+    frames = build_frames(exppath, args.timefreq, args.label, args.outvar, output_dir)
+
+    if args.video_file:
+        build_video(frames, args.video_file, fps=args.fps)
+
+    print(f"Collected {len(files)} input files from {exppath}")
+    print(f"Generated {len(frames)} frames in {output_dir}")
+    if args.video_file:
+        print(f"Video saved to {args.video_file}")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:  # pragma: no cover - CLI error handling
+        print(f"Error: {exc}", file=sys.stderr)
+        raise SystemExit(1)
