@@ -34,6 +34,8 @@ SUPPORTED_LABELS = (
     "bioscalar",
     "SBC_scalar",
 )
+# Regular expression to match the expected NetCDF file naming pattern
+# The pattern captures the time frequency, start date, end date, and label.
 FILENAME_RE = re.compile(
     r"^ORCA2_(?P<timefreq>[^_]+)_(?P<datestart>\d{8})_(?P<dateend>\d{8})_(?P<label>.+)\.nc$"
 )
@@ -206,11 +208,13 @@ def build_frames(exppath, timefreq, label, outvar, output_dir):
             for index, slice_data in enumerate(slices):
                 frame_name = f"{file_path.stem}_{index:03d}.png"
                 frame_path = output_dir / frame_name
-                title = _format_title(outvar, long_name, units, datestart, dateend)
-                if len(slices) > 1:
-                    title = f"{title} [time {index}]"
-                render_map(slice_data, title, frame_path)
                 frames.append(frame_path)
+                if not frame_path.exists():
+                    title = _format_title(outvar, long_name, units, datestart, dateend)
+                    if len(slices) > 1:
+                        title = f"{title} [time {index}]"
+                    render_map(slice_data, title, frame_path)
+
 
     return frames
 
@@ -273,7 +277,7 @@ def main(argv=None):
     files = collect_matching_files(exppath, args.timefreq, args.label)
     validate_file_sequence(files, args.outvar)
 
-    output_dir = Path(args.output_dir) if args.output_dir else exppath / "video_frames"
+    output_dir = Path(args.output_dir) if args.output_dir else exppath / f"video_frames_{args.timefreq}_{args.label}_{args.outvar}"
     frames = build_frames(exppath, args.timefreq, args.label, args.outvar, output_dir)
 
     if args.video_file:
