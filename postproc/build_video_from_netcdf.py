@@ -231,6 +231,9 @@ def build_slices_dict(exppath, timefreq, label, outvar):
 
 
 def _determine_global_color_range(slices_by_file):
+    """Determine the global minimum and maximum values across all slices for consistent color mapping.
+    This function flattens all the slices into a single array, filters out non-finite values,
+    and computes the minimum and maximum values. If no valid values are found, it returns a default range of (0.0, 1.0)."""
     flattened = []
     for file_entry in slices_by_file.values():
         for slice_data in file_entry["slices"].values():
@@ -240,6 +243,8 @@ def _determine_global_color_range(slices_by_file):
         raise ValueError("No slices were generated from the input files.")
 
     valid_values = np.concatenate([values for values in flattened if values.size > 0])
+    # This filters out any non-finite values (NaN, inf) to ensure that the min and max calculations are accurate.
+    # The np.isfinite function returns a boolean array indicating which values are finite, and we use this to index into valid_values (as a mask).
     valid_values = valid_values[np.isfinite(valid_values)]
     if valid_values.size == 0:
         return 0.0, 1.0
@@ -247,9 +252,6 @@ def _determine_global_color_range(slices_by_file):
 
 
 def build_frames(slices_by_file, output_dir, outvar, cmap="viridis", vmin=None, vmax=None):
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
     frames = []
     for file_stem, file_entry in slices_by_file.items():
         slices = file_entry["slices"]
@@ -279,27 +281,42 @@ def _ffmpeg_available():
         return False
 
 
-def build_video(frames, output_video, fps=4):
+def build_video(frames, output_dir, timefreq, label, outvar, fps=4):
     if not frames:
         raise ValueError("No frames were generated. Nothing to compile into a video.")
     if not _ffmpeg_available():
         raise RuntimeError("ffmpeg is required to create an MP4 video from the generated frames.")
 
-    output_video = Path(output_video)
-    output_video.parent.mkdir(parents=True, exist_ok=True)
-    frame_pattern = str(Path(frames[0]).parent / "*.png")
+    list_path = output_dir / f"{timefreq}_{label}_{outvar}_frames.list"
+    if list_path.exists():
+        list_path.unlink()
+
+    duration = 1.0 / max(fps, 1)
+    with list_path.open("w", encoding="utf-8") as list_file:
+        for frame in frames:
+            frame_path = str(Path(frame).resolve())
+            list_file.write(f"file '{frame_path}'\nduration {duration}\n")
+        list_file.write(f"file '{str(Path(frames[-1]).resolve())}'\n")
+
+    output_video = output_dir / f"{timefreq}_{label}_{outvar}.mp4"
     subprocess.run(
         [
             "ffmpeg",
             "-y",
-            "-framerate",
-            str(fps),
-            "-pattern_type",
-            "glob",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
             "-i",
-            frame_pattern,
+            str(list_path),
+            "-vf",
+            f"fps={fps},pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            "-frames:v",
+            str(len(frames)),
             "-c:v",
             "libx264",
+            "-threads",
+            "2",
             "-pix_fmt",
             "yuv420p",
             str(output_video),
@@ -317,8 +334,8 @@ def parse_args(argv=None):
     parser.add_argument("--timefreq", required=True, help="Sampling interval, e.g. 1y, 1m, 2m, 5d, 1d, 15d")
     parser.add_argument("--label", required=True, help="NetCDF family label, e.g. ptrc_T")
     parser.add_argument("--outvar", required=True, help="Variable to extract from each file")
-    parser.add_argument("--output-dir", default=None, help="Directory where PNG frames will be saved")
-    parser.add_argument("--video-file", default=None, help="Optional MP4 output path")
+    parser.add_argument("--output-dir", default=None, help="Directory where PNG frames and the MP4 video will be saved")
+    parser.add_argument("--video-file", action="store_true", help="Generate the MP4 video in the output directory")
     parser.add_argument("--fps", type=int, default=4, help="Frames-per-second used for the MP4 export")
     return parser.parse_args(argv)
 
@@ -330,17 +347,20 @@ def main(argv=None):
     validate_file_sequence(files, args.outvar)
 
     output_dir = Path(args.output_dir) if args.output_dir else exppath / f"video_frames_{args.timefreq}_{args.label}_{args.outvar}"
+    output_dir.mkdir(parents=True, exist_ok=True)
     slices_by_file = build_slices_dict(exppath, args.timefreq, args.label, args.outvar)
     vmin, vmax = _determine_global_color_range(slices_by_file)
     frames = build_frames(slices_by_file, output_dir, args.outvar, vmin=vmin, vmax=vmax)
 
     if args.video_file:
-        build_video(frames, args.video_file, fps=args.fps)
+        video_path = build_video(frames, output_dir, args.timefreq, args.label, args.outvar, fps=args.fps)
+    else:
+        video_path = None
 
     print(f"Collected {len(files)} input files from {exppath}")
     print(f"Generated {len(frames)} frames in {output_dir}")
-    if args.video_file:
-        print(f"Video saved to {args.video_file}")
+    if video_path is not None:
+        print(f"Video saved to {video_path}")
     return 0
 
 
