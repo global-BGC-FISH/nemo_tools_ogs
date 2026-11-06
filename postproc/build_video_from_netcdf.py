@@ -176,10 +176,16 @@ def _format_title(variable, long_name, units, datestart, dateend):
     return f"{long_name} [{units}] ({datestart} -> {dateend})"
 
 
-def render_map(array, title, out_path, cmap="viridis"):
+def render_map(array, title, out_path, cmap="viridis", vmin=None, vmax=None):
     plt.figure(figsize=(10, 6), facecolor="white")
     ax = plt.axes()
-    image = ax.imshow(np.ma.masked_invalid(np.asarray(array)), cmap=cmap, origin="lower")
+    image = ax.imshow(
+        np.ma.masked_invalid(np.asarray(array)),
+        cmap=cmap,
+        origin="lower",
+        vmin=vmin,
+        vmax=vmax,
+    )
     ax.set_title(title)
     ax.set_xlabel("x")
     ax.set_ylabel("y")
@@ -189,11 +195,8 @@ def render_map(array, title, out_path, cmap="viridis"):
     plt.close()
 
 
-def build_frames(exppath, timefreq, label, outvar, output_dir):
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    frames = []
+def build_slices_dict(exppath, timefreq, label, outvar):
+    slices_by_file = {}
     for file_path in collect_matching_files(exppath, timefreq, label):
         with Dataset(file_path, mode="r") as dataset:
             if outvar not in dataset.variables:
@@ -216,16 +219,54 @@ def build_frames(exppath, timefreq, label, outvar, output_dir):
             if isinstance(slices, np.ndarray):
                 slices = [slices]
 
-            for index, slice_data in enumerate(slices):
-                frame_name = f"{file_path.stem}_{index:03d}.png"
-                frame_path = output_dir / frame_name
-                frames.append(frame_path)
-                if not frame_path.exists():
-                    title = _format_title(outvar, long_name, units, datestart, dateend)
-                    if len(slices) > 1:
-                        title = f"{title} [time {index}]"
-                    render_map(slice_data, title, frame_path)
+            slices_by_file[file_path.stem] = {
+                "datestart": datestart,
+                "dateend": dateend,
+                "long_name": long_name,
+                "units": units,
+                "slices": {index: np.asarray(slice_data) for index, slice_data in enumerate(slices)},
+            }
 
+    return slices_by_file
+
+
+def _determine_global_color_range(slices_by_file):
+    flattened = []
+    for file_entry in slices_by_file.values():
+        for slice_data in file_entry["slices"].values():
+            flattened.append(np.asarray(slice_data, dtype=float).ravel())
+
+    if not flattened:
+        raise ValueError("No slices were generated from the input files.")
+
+    valid_values = np.concatenate([values for values in flattened if values.size > 0])
+    valid_values = valid_values[np.isfinite(valid_values)]
+    if valid_values.size == 0:
+        return 0.0, 1.0
+    return float(valid_values.min()), float(valid_values.max())
+
+
+def build_frames(slices_by_file, output_dir, outvar, cmap="viridis", vmin=None, vmax=None):
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    frames = []
+    for file_stem, file_entry in slices_by_file.items():
+        slices = file_entry["slices"]
+        datestart = file_entry["datestart"]
+        dateend = file_entry["dateend"]
+        long_name = file_entry["long_name"]
+        units = file_entry["units"]
+
+        for index, slice_data in slices.items():
+            frame_name = f"{file_stem}_{index:03d}.png"
+            frame_path = output_dir / frame_name
+            frames.append(frame_path)
+            if not frame_path.exists():
+                title = _format_title(outvar, long_name, units, datestart, dateend)
+                if len(slices) > 1:
+                    title = f"{title} [time {index}]"
+                render_map(slice_data, title, frame_path, cmap=cmap, vmin=vmin, vmax=vmax)
 
     return frames
 
@@ -289,7 +330,9 @@ def main(argv=None):
     validate_file_sequence(files, args.outvar)
 
     output_dir = Path(args.output_dir) if args.output_dir else exppath / f"video_frames_{args.timefreq}_{args.label}_{args.outvar}"
-    frames = build_frames(exppath, args.timefreq, args.label, args.outvar, output_dir)
+    slices_by_file = build_slices_dict(exppath, args.timefreq, args.label, args.outvar)
+    vmin, vmax = _determine_global_color_range(slices_by_file)
+    frames = build_frames(slices_by_file, output_dir, args.outvar, vmin=vmin, vmax=vmax)
 
     if args.video_file:
         build_video(frames, args.video_file, fps=args.fps)
