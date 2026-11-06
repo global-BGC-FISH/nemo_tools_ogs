@@ -140,22 +140,33 @@ def _infer_spatial_slice(array, variable_name, dims):
     if time_index is not None:
         time_slices = []
         for index in range(array.shape[time_index]):
+            # np.take extracts the selected index along a given axis without
+            # reshaping the full array, so we can work on one time step at a time.
             selection = np.take(array, index, axis=time_index)
             selected = np.asarray(selection)
             if selected.ndim == 2:
                 time_slices.append(selected)
                 continue
+            # np.squeeze removes singleton dimensions so a 1-frame slice becomes
+            # a plain 2D spatial field for plotting.
             time_slices.append(np.squeeze(selected))
         return time_slices
 
     if array.ndim >= 3:
         selection = np.asarray(array)
+        # If the array has more than 2 dimensions and no time-like dimension,
+        # we attempt to reduce it to 2D by taking the first slice along any non-spatial axis. 
+        # This is a common approach when dealing with multi-dimensional data.
         for axis in range(selection.ndim):
             if axis not in (selection.ndim - 2, selection.ndim - 1):
+                # np.take keeps a single slice along the non-spatial axis while
+                # leaving the data array aligned with the remaining dimensions.
                 selection = np.take(selection, 0, axis=axis)
                 break
         return np.squeeze(selection)
 
+    # np.squeeze removes length-1 dimensions so a one-element time or depth
+    # axis collapses to a standard array before plotting.
     return np.squeeze(array)
 
 
