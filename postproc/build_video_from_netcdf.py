@@ -280,10 +280,14 @@ def build_frames(slices_by_file, output_dir, outvar, vmin=None, vmax=None):
         raise ValueError("No slices were generated from the input files.")
 
     sample_entry = next(iter(slices_by_file.values()))
-    cmap = _select_colormap_for_long_name(sample_entry["long_name"])
+    long_name = sample_entry["long_name"]
+    cmap = _select_colormap_for_long_name(long_name)
+    print(f"Building frames for variable long_name: {long_name}")
+    print(f"Using colormap: {cmap}")
 
     frames = []
     for file_stem, file_entry in slices_by_file.items():
+        ncount = 0
         slices = file_entry["slices"]
         datestart = file_entry["datestart"]
         dateend = file_entry["dateend"]
@@ -294,11 +298,13 @@ def build_frames(slices_by_file, output_dir, outvar, vmin=None, vmax=None):
             frame_name = f"{file_stem}_{index:03d}.png"
             frame_path = output_dir / frame_name
             frames.append(frame_path)
-            if not frame_path.exists():
-                title = _format_title(outvar, long_name, units, datestart, dateend)
-                if len(slices) > 1:
-                    title = f"{title} [time {index}]"
-                render_map(slice_data, title, frame_path, cmap=cmap, vmin=vmin, vmax=vmax)
+            title = _format_title(outvar, long_name, units, datestart, dateend)
+            if len(slices) > 1:
+                title = f"{title} [time {index}]"
+            render_map(slice_data, title, frame_path, cmap=cmap, vmin=vmin, vmax=vmax)
+            ncount += 1
+            if ncount % 10 == 0:
+                print(f"Saved {ncount} frames from {file_stem}")
 
     return frames
 
