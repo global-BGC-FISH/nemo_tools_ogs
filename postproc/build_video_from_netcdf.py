@@ -21,6 +21,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 from netCDF4 import Dataset
 
+try:
+    import cmocean
+except ImportError:  # pragma: no cover - optional dependency
+    cmocean = None
+
 SUPPORTED_CONFIGURATIONS = ("X3_ORCA2_ICE_PISCES", "ORCA2_ICE_PISCES")
 SUPPORTED_TIMEFREQS = {"1y", "1m", "2m", "5d", "1d", "15d"}
 SUPPORTED_LABELS = (
@@ -195,6 +200,25 @@ def render_map(array, title, out_path, cmap="viridis", vmin=None, vmax=None):
     plt.close()
 
 
+def _select_colormap_for_long_name(long_name):
+    long_name = str(long_name).lower()
+    if cmocean is not None:
+        cmap_options = {
+            "temperature": (cmocean.cm.thermal,),
+            "salinity": (cmocean.cm.haline,),
+        }
+    else:
+        cmap_options = {
+            "temperature": (plt.get_cmap("RdYlBu_r"),),
+            "salinity": (plt.get_cmap("YlGnBu"),),
+        }
+
+    for keyword, options in cmap_options.items():
+        if keyword in long_name:
+            return options[0]
+    return "cividis"
+
+
 def build_slices_dict(exppath, timefreq, label, outvar):
     slices_by_file = {}
     for file_path in collect_matching_files(exppath, timefreq, label):
@@ -251,7 +275,13 @@ def _determine_global_color_range(slices_by_file):
     return float(valid_values.min()), float(valid_values.max())
 
 
-def build_frames(slices_by_file, output_dir, outvar, cmap="viridis", vmin=None, vmax=None):
+def build_frames(slices_by_file, output_dir, outvar, vmin=None, vmax=None):
+    if not slices_by_file:
+        raise ValueError("No slices were generated from the input files.")
+
+    sample_entry = next(iter(slices_by_file.values()))
+    cmap = _select_colormap_for_long_name(sample_entry["long_name"])
+
     frames = []
     for file_stem, file_entry in slices_by_file.items():
         slices = file_entry["slices"]
