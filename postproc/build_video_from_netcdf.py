@@ -4,6 +4,29 @@
 The script scans an experiment directory for NetCDF files matching the pattern
 ORCA2_<timefreq>_<datestart>_<dateend>_<label>.nc, validates the ordering and
 presence of the requested variable, and renders 2D maps from each time slice.
+
+INPUTS:
+- exppath: Full path to the experiment directory containing NetCDF files.
+- timefreq: Time frequency of the NetCDF files (e.g., '1y', '1m', '1d').
+- label: Label of the NetCDF files (e.g., 'ptrc_T', 'diad_T').
+- outvar: Name of the variable to be plotted from the NetCDF files.
+- output-dir: Directory where the generated PNG frames and optional MP4 video will be saved 
+  (optional, default is a subdirectory that starts with 'video_frames').
+- video-file: Flag to indicate whether to generate an MP4 video from the frames (optional, default is False).
+- fps: Frames per second for the MP4 video (optional, default is 4).
+- depth: Depth level to extract for variables with a depth-like dimension (optional,default is 0, the surface layer).
+
+The generated frames are saved as PNG files in the specified output directory, and
+an optional MP4 video can be created using ffmpeg if requested.
+
+The script supports the following configurations (last directory level of exppath), labels, time frequencies:
+- Configurations: X3_ORCA2_ICE_PISCES, ORCA2_ICE_PISCES
+- Labels: ptrc_T, diad_T, grid_T, grid_U, grid_W, icemod, scalar, bioscalar, SBC_scalar
+- Time frequencies: 1y, 1m, 2m, 5d, 1d, 15d
+The presence of the variable name outvar in the NetCDF files is validated, and the script will raise an error if it is not found.
+
+The script uses matplotlib for rendering the maps and optionally cmocean for colormaps if available.
+The generated frames are saved in the specified output directory, and an optional MP4 video can be created using ffmpeg if requested.
 """
 
 from __future__ import annotations
@@ -401,7 +424,7 @@ def build_video(frames, output_dir, timefreq, label, outvar, fps=4):
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=__doc__.strip())
     parser.add_argument("--exppath", required=True, help="Full path to the experiment directory")
     parser.add_argument("--timefreq", required=True, help="Sampling interval, e.g. 1y, 1m, 2m, 5d, 1d, 15d")
     parser.add_argument("--label", required=True, help="NetCDF family label, e.g. ptrc_T")
