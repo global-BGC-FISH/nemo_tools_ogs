@@ -45,6 +45,7 @@ FILENAME_RE = re.compile(
     r"^ORCA2_(?P<timefreq>[^_]+)_(?P<datestart>\d{8})_(?P<dateend>\d{8})_(?P<label>.+)\.nc$"
 )
 TIME_LIKE_DIM_NAMES = {"time", "time_counter", "t", "record", "nitime", "nt", "time_counter"}
+DEPTH_DIM_NAMES = {"depth", "deptht", "z", "z_t", "nav_lev", "nz", "depthu", "depthw"}
 SPATIAL_DIM_NAMES = {"x", "y", "longitude", "latitude", "lon", "lat", "nav_lon", "nav_lat", "nx", "ny"}
 
 
@@ -131,14 +132,46 @@ def validate_file_sequence(files, outvar, loader=dataset_loader):
     return None
 
 
-def _infer_spatial_slice(array, variable_name, dims):
+def _infer_spatial_slice(array, variable_name, dims, depth=0):
+    """Return one or more 2D slices suitable for plotting a variable."""
+    array = np.asarray(array)
+
+    # A 2D field is already spatial and does not need any further reduction.
     if array.ndim == 2:
         return array
 
-    dims = list(dims)
+    dims = [str(dim) for dim in dims]
+
+    # If the variable has a vertical dimension, pick the requested level.
+    # This is needed for fields like (time, deptht, y, x), where we want a map
+    # at a specific depth instead of the full 3D cube. If the depth dimension is
+    # missing or the user value is invalid, fall back to the surface layer.
+    depth_index = None
+    for axis, dim in enumerate(dims):
+        dim_name = dim.lower()
+        if dim_name in DEPTH_DIM_NAMES or "depth" in dim_name:
+            depth_index = axis
+            break
+
+    if depth_index is not None:
+        level_count = array.shape[depth_index]
+        try:
+            depth_level = int(depth)
+        except (TypeError, ValueError):
+            depth_level = 0
+
+        if level_count <= 0 or depth_level < 0 or depth_level >= level_count:
+            depth_level = 0
+
+        reduced = np.take(array, depth_level, axis=depth_index)
+        remaining_dims = [dim for axis, dim in enumerate(dims) if axis != depth_index]
+        return _infer_spatial_slice(reduced, variable_name, remaining_dims, depth=0)
+
+    # For time-aware variables, build one 2D map per time step.
     time_index = None
     for axis, dim in enumerate(dims):
-        if dim.lower() in TIME_LIKE_DIM_NAMES or dim.lower().startswith("time"):
+        dim_name = dim.lower()
+        if dim_name in TIME_LIKE_DIM_NAMES or "time" in dim_name:
             time_index = axis
             break
 
@@ -157,6 +190,8 @@ def _infer_spatial_slice(array, variable_name, dims):
             time_slices.append(np.squeeze(selected))
         return time_slices
 
+    # When a variable has more than two dimensions but no clear time/depth axis,
+    # reduce the first non-spatial axis until the array collapses to 2D.
     if array.ndim >= 3:
         selection = np.asarray(array)
         # If the array has more than 2 dimensions and no time-like dimension,
@@ -170,6 +205,7 @@ def _infer_spatial_slice(array, variable_name, dims):
                 break
         return np.squeeze(selection)
 
+    # Default fallback for any remaining singleton dimensions.
     # np.squeeze removes length-1 dimensions so a one-element time or depth
     # axis collapses to a standard array before plotting.
     return np.squeeze(array)
@@ -219,7 +255,7 @@ def _select_colormap_for_long_name(long_name):
     return "cividis"
 
 
-def build_slices_dict(exppath, timefreq, label, outvar):
+def build_slices_dict(exppath, timefreq, label, outvar, depth=0):
     slices_by_file = {}
     for file_path in collect_matching_files(exppath, timefreq, label):
         with Dataset(file_path, mode="r") as dataset:
@@ -239,7 +275,7 @@ def build_slices_dict(exppath, timefreq, label, outvar):
             if array.ndim == 0:
                 raise ValueError(f"Variable {outvar!r} in {file_path.name} is scalar and cannot be rendered as a 2D map.")
 
-            slices = _infer_spatial_slice(array, outvar, getattr(variable, "dimensions", ()))
+            slices = _infer_spatial_slice(array, outvar, getattr(variable, "dimensions", ()), depth=depth)
             if isinstance(slices, np.ndarray):
                 slices = [slices]
 
@@ -373,6 +409,7 @@ def parse_args(argv=None):
     parser.add_argument("--output-dir", default=None, help="Directory where PNG frames and the MP4 video will be saved")
     parser.add_argument("--video-file", action="store_true", help="Generate the MP4 video in the output directory")
     parser.add_argument("--fps", type=int, default=4, help="Frames-per-second used for the MP4 export")
+    parser.add_argument("--depth", type=int, default=0, help="Depth level to extract for variables with a depth-like dimension; defaults to 0 (surface layer)")
     return parser.parse_args(argv)
 
 
@@ -384,7 +421,7 @@ def main(argv=None):
 
     output_dir = Path(args.output_dir) if args.output_dir else exppath / f"video_frames_{args.timefreq}_{args.label}_{args.outvar}"
     output_dir.mkdir(parents=True, exist_ok=True)
-    slices_by_file = build_slices_dict(exppath, args.timefreq, args.label, args.outvar)
+    slices_by_file = build_slices_dict(exppath, args.timefreq, args.label, args.outvar, depth=args.depth)
     vmin, vmax = _determine_global_color_range(slices_by_file)
     frames = build_frames(slices_by_file, output_dir, args.outvar, vmin=vmin, vmax=vmax)
 
