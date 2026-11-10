@@ -14,7 +14,8 @@ INPUTS:
   (optional, default is a subdirectory that starts with 'video_frames').
 - video-file: Flag to indicate whether to generate an MP4 video from the frames (optional, default is False).
 - fps: Frames per second for the MP4 video (optional, default is 4).
-- depth: Depth level to extract for variables with a depth-like dimension (optional,default is 0, the surface layer).
+- depth: Optional depth index for variables with a depth-like dimension. 
+  If None, the script uses the surface level (0) for depth-aware variables and leaves the title unset for variables without a depth axis.
 
 The generated frames are saved as PNG files in the specified output directory, and
 an optional MP4 video can be created using ffmpeg if requested.
@@ -155,40 +156,13 @@ def validate_file_sequence(files, outvar, loader=dataset_loader):
     return None
 
 
-def _infer_spatial_slice(array, variable_name, dims, depth=0):
+def _infer_spatial_slice(array, dims):
     """Return one or more 2D slices suitable for plotting a variable."""
     array = np.asarray(array)
 
     # A 2D field is already spatial and does not need any further reduction.
     if array.ndim == 2:
         return array
-
-    dims = [str(dim) for dim in dims]
-
-    # If the variable has a vertical dimension, pick the requested level.
-    # This is needed for fields like (time, deptht, y, x), where we want a map
-    # at a specific depth instead of the full 3D cube. If the depth dimension is
-    # missing or the user value is invalid, fall back to the surface layer.
-    depth_index = None
-    for axis, dim in enumerate(dims):
-        dim_name = dim.lower()
-        if dim_name in DEPTH_DIM_NAMES or "depth" in dim_name:
-            depth_index = axis
-            break
-
-    if depth_index is not None:
-        level_count = array.shape[depth_index]
-        try:
-            depth_level = int(depth)
-        except (TypeError, ValueError):
-            depth_level = 0
-
-        if level_count <= 0 or depth_level < 0 or depth_level >= level_count:
-            depth_level = 0
-
-        reduced = np.take(array, depth_level, axis=depth_index)
-        remaining_dims = [dim for axis, dim in enumerate(dims) if axis != depth_index]
-        return _infer_spatial_slice(reduced, variable_name, remaining_dims, depth=0)
 
     # For time-aware variables, build one 2D map per time step.
     time_index = None
@@ -234,10 +208,69 @@ def _infer_spatial_slice(array, variable_name, dims, depth=0):
     return np.squeeze(array)
 
 
-def _format_title(variable, long_name, units, datestart, dateend):
+def _validate_depth_selection(array, dims, depth):
+    """Validate the requested depth and reduce the array to the selected level.
+
+    Parameters
+    ----------
+    array : numpy.ndarray
+        Raw variable data, including the depth axis when present.
+    dims : list[str]
+        Dimension names associated with the array, in order.
+    depth : int | None
+        Requested depth level. ``None`` means no depth value was specified by
+        the caller; if a depth dimension exists, this resolves to the surface
+        level (0). Invalid or out-of-range values also resolve to 0.
+
+    Returns
+    -------
+    tuple[numpy.ndarray, list[str], int | None]
+        The array after optional depth reduction, the remaining dimension names,
+        and the effective depth level used for plotting. When no depth dimension
+        exists, the returned depth level is ``None``.
+    """
+    dims = [str(dim) for dim in dims]
+    depth_level = None
+
+    if depth is not None:
+        print(f"Requested depth level: {depth}")
+        try:
+            depth_level = int(depth)
+        except (TypeError, ValueError):
+            depth_level = 0
+
+    depth_index = None
+    for axis, dim in enumerate(dims):
+        dim_name = dim.lower()
+        if dim_name in DEPTH_DIM_NAMES or "depth" in dim_name:
+            depth_index = axis
+            break
+
+    if depth_index is not None:
+        level_count = array.shape[depth_index]
+        if depth_level is None or level_count <= 0 or depth_level < 0 or depth_level >= level_count:
+            depth_level = 0
+
+        print(f"Available depth levels: 0 to {level_count - 1}")
+        print(f"Selected depth level: {depth_level}")
+
+        reduced = np.take(array, depth_level, axis=depth_index)
+        array = reduced
+        dims = [dim for axis, dim in enumerate(dims) if axis != depth_index]
+    else:
+        depth_level = None
+        print(f"Variable has no depth dimension; using full 2D slice.")
+
+    return array, dims, depth_level
+
+
+def _format_title(variable, long_name, units, datestart, dateend, depth_level=None):
     long_name = str(long_name).strip() if long_name else variable
     units = str(units).strip() if units else "unknown"
-    return f"{long_name} [{units}] ({datestart} -> {dateend})"
+    title = f"{long_name} [{units}] ({datestart} -> {dateend})"
+    if depth_level is not None:
+        title = f"{title} [depth {depth_level}]"
+    return title
 
 
 def render_map(array, title, out_path, cmap="viridis", vmin=None, vmax=None):
@@ -278,7 +311,7 @@ def _select_colormap_for_long_name(long_name):
     return "cividis"
 
 
-def build_slices_dict(exppath, timefreq, label, outvar, depth=0):
+def build_slices_dict(exppath, timefreq, label, outvar, depth=None):
     slices_by_file = {}
     for file_path in collect_matching_files(exppath, timefreq, label):
         with Dataset(file_path, mode="r") as dataset:
@@ -298,7 +331,15 @@ def build_slices_dict(exppath, timefreq, label, outvar, depth=0):
             if array.ndim == 0:
                 raise ValueError(f"Variable {outvar!r} in {file_path.name} is scalar and cannot be rendered as a 2D map.")
 
-            slices = _infer_spatial_slice(array, outvar, getattr(variable, "dimensions", ()), depth=depth)
+            # If the variable has a vertical dimension, pick the requested level.
+            # This is needed for fields like (time, deptht, y, x), where we want a map
+            # at a specific depth instead of the full 3D cube. If the depth dimension is
+            # missing or the user value is invalid, fall back to the surface layer.
+
+            dims = list(getattr(variable, "dimensions", ()))
+            array, dims, depth_level = _validate_depth_selection(array, dims, depth)
+
+            slices = _infer_spatial_slice(array, dims)
             if isinstance(slices, np.ndarray):
                 slices = [slices]
 
@@ -307,6 +348,7 @@ def build_slices_dict(exppath, timefreq, label, outvar, depth=0):
                 "dateend": dateend,
                 "long_name": long_name,
                 "units": units,
+                "depth_level": depth_level,
                 "slices": {index: np.asarray(slice_data) for index, slice_data in enumerate(slices)},
             }
 
@@ -353,11 +395,12 @@ def build_frames(slices_by_file, output_dir, outvar, vmin=None, vmax=None):
         long_name = file_entry["long_name"]
         units = file_entry["units"]
 
+        depth_level = file_entry.get("depth_level")
         for index, slice_data in slices.items():
             frame_name = f"{file_stem}_{index:03d}.png"
             frame_path = output_dir / frame_name
             frames.append(frame_path)
-            title = _format_title(outvar, long_name, units, datestart, dateend)
+            title = _format_title(outvar, long_name, units, datestart, dateend, depth_level=depth_level)
             if len(slices) > 1:
                 title = f"{title} [time {index}]"
             render_map(slice_data, title, frame_path, cmap=cmap, vmin=vmin, vmax=vmax)
@@ -432,7 +475,7 @@ def parse_args(argv=None):
     parser.add_argument("--output-dir", default=None, help="Directory where PNG frames and the MP4 video will be saved")
     parser.add_argument("--video-file", action="store_true", help="Generate the MP4 video in the output directory")
     parser.add_argument("--fps", type=int, default=4, help="Frames-per-second used for the MP4 export")
-    parser.add_argument("--depth", type=int, default=0, help="Depth level to extract for variables with a depth-like dimension; defaults to 0 (surface layer)")
+    parser.add_argument("--depth", type=int, default=None, help="Depth level to extract for variables with a depth-like dimension; defaults to 0 (surface layer)")
     return parser.parse_args(argv)
 
 
@@ -444,6 +487,7 @@ def main(argv=None):
 
     output_dir = Path(args.output_dir) if args.output_dir else exppath / f"video_frames_{args.timefreq}_{args.label}_{args.outvar}"
     output_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Output directory: {output_dir.resolve()}")
     slices_by_file = build_slices_dict(exppath, args.timefreq, args.label, args.outvar, depth=args.depth)
     vmin, vmax = _determine_global_color_range(slices_by_file)
     frames = build_frames(slices_by_file, output_dir, args.outvar, vmin=vmin, vmax=vmax)
