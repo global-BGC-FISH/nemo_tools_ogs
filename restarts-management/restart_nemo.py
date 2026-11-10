@@ -422,10 +422,12 @@ def prepare_restart(architecture, nemo_repo, experiment_path, ntstep_to_add=None
             file_path = experiment / "{}_{}.nc".format(stems[suffix], label)
             if file_path.is_file():
                 file_path.unlink()
-
+    
+    new_nn_it000 = original_itend + 1
+    new_nn_itend = original_itend + increment
     cfg_updates = {
-        "nn_it000": str(original_itend + 1),
-        "nn_itend": str(original_itend + increment),
+        "nn_it000": str(new_nn_it000),
+        "nn_itend": str(new_nn_itend),
     }
     ref_updates = {
         "ln_rstart": ".true.",
@@ -462,8 +464,8 @@ def prepare_restart(architecture, nemo_repo, experiment_path, ntstep_to_add=None
         "restart_iteration": padded_itend,
         "mpi_processes": mpi_processes,
         "ntstep_to_add": increment,
-        "new_nn_it000": original_itend + 1,
-        "new_nn_itend": original_itend + increment,
+        "new_nn_it000": new_nn_it000,
+        "new_nn_itend": new_nn_itend,
         "rebuilt_tools": rebuilt_tools,
         "outputs": list(output_paths.values()),
     }
