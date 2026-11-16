@@ -8,7 +8,7 @@ original NetCDF map onto a reference grid. It requires Python, NumPy and
 netCDF4:
 
 ```text
-python postproc/scale_mesh_mask.py ORIGINAL_MAP.nc REFERENCE_MAP.nc
+python postproc/scale_mesh_mask.py --originalmap ORIGINAL_MAP.nc --referencemap REFERENCE_MAP.nc
 ```
 
 The original must contain `MeanBiomes` or `BiomesMask`. If a `year` dimension
@@ -24,4 +24,6 @@ independently. On a curvilinear grid, the nearest source coordinate pair is
 selected by Euclidean distance in degrees of longitude and latitude. Longitude
 distances wrap at 360 degrees in both cases. Missing source categories remain
 missing, as do reference cells with invalid coordinates. The script warns
-separately when the original and reference x or y sizes are equal.
+separately when the original and reference x or y sizes are equal. Fractional
+biome values are rounded to the nearest integer; exact half-integers are
+rounded to the nearest even integer.

@@ -33,7 +33,8 @@ def create_map(path, lon, lat, mask=None, variable="MeanBiomes", year=False, nav
 class ScaleMeshMaskTests(unittest.TestCase):
     def run_script(self, directory, original, reference):
         return subprocess.run(
-            [sys.executable, str(SCRIPT), str(original), str(reference)],
+            [sys.executable, str(SCRIPT), "--originalmap", str(original),
+             "--referencemap", str(reference)],
             cwd=directory, text=True, capture_output=True,
         )
 
@@ -129,7 +130,7 @@ class ScaleMeshMaskTests(unittest.TestCase):
             with Dataset(directory / "original_mesh_mask.nc") as saved:
                 np.testing.assert_array_equal(saved["BiomesMask"][:], [[1, 4], [2, 5], [3, 6]])
 
-    def test_missing_mask_and_invalid_values_fail(self):
+    def test_missing_mask_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             original, reference = directory / "input.nc", directory / "reference.nc"
@@ -138,10 +139,35 @@ class ScaleMeshMaskTests(unittest.TestCase):
             result = self.run_script(directory, original, reference)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("wrong original map", result.stderr)
-            create_map(original, [[0]], [[0]], [[1.5]])
+
+    def test_fractional_biomes_are_rounded_and_missing_values_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            original, reference = directory / "input.nc", directory / "reference.nc"
+            lon = [[0, 30, 60, 90, 120, 150]]
+            lat = [[0, 0, 0, 0, 0, 0]]
+            create_map(original, lon, lat, [[1.1, 1.9, 2.5, 3.5, -1.6, np.nan]], year=True)
+            create_map(reference, lon, lat)
             result = self.run_script(directory, original, reference)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("non-integer", result.stderr)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("WARNING: original mask contains non-integer biome values", result.stdout)
+            for name in ("original_mesh_mask.nc", "scaled_mesh_mask.nc"):
+                with Dataset(directory / name) as saved:
+                    np.testing.assert_array_equal(
+                        saved["BiomesMask"][:].filled(-999), [[1, 2, 2, 4, -2, -999]]
+                    )
+
+    def test_rounded_value_must_fit_integer_range_and_not_equal_fill_value(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            original, reference = directory / "input.nc", directory / "reference.nc"
+            create_map(reference, [[0]], [[0]])
+            for value in (2147483647.6, -2147483647.6):
+                with self.subTest(value=value):
+                    create_map(original, [[0]], [[0]], [[value]])
+                    result = self.run_script(directory, original, reference)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("outside the supported integer range", result.stderr)
 
     def test_output_must_not_overwrite_input(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -85,8 +85,14 @@ def read_mask(dataset, grid_dims):
     valid = np.isfinite(values)
     if np.any(np.isinf(values)):
         raise ValueError("original mask contains infinite values")
-    if np.any(values[valid] != np.floor(values[valid])):
-        raise ValueError("original mask contains non-integer biome values")
+    test = values[valid] != np.floor(values[valid])
+    if np.any(test):
+        print(test)
+        print(values[valid][test])
+        print("WARNING: original mask contains non-integer biome values, approximately rounding to nearest integer")
+        values[valid] = np.rint(values[valid])
+        new_test = values[valid] != np.floor(values[valid])
+        print("new_test with rounded values (must be False):", np.any(new_test))
     if np.any((values[valid] <= FILL_VALUE) | (values[valid] > np.iinfo(np.int32).max)):
         raise ValueError("original mask contains values outside the supported integer range")
     result = np.full(values.shape, FILL_VALUE, dtype=np.int32)
