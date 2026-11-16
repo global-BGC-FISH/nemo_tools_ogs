@@ -153,28 +153,28 @@ def write_mask(path, lon, lat, mask):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("original_map", type=Path, help="original biome map NetCDF file")
-    parser.add_argument("reference_map", type=Path, help="reference grid NetCDF file")
+    parser.add_argument("originalmap", type=Path, help="original biome map NetCDF file")
+    parser.add_argument("referencemap", type=Path, help="reference grid NetCDF file")
     args = parser.parse_args(argv)
     original_output = Path("original_mesh_mask.nc")
     scaled_output = Path("scaled_mesh_mask.nc")
     try:
-        with Dataset(args.original_map) as original:
+        with Dataset(args.originalmap) as original:
             if not any(name in original.variables for name in ("MeanBiomes", "BiomesMask")):
                 raise ValueError("wrong original map")
             
-            print(f"Reading original map: {args.original_map}")
+            print(f"Reading original map: {args.originalmap}")
             source_lon, source_lat, source_dims = read_grid(original)
             print(f"Source grid: lon shape: {source_lon.shape}, lat shape: {source_lat.shape}, dims: {source_dims}")
 
-            print(f"Reading original mask from: {args.original_map}")
+            print(f"Reading original mask from: {args.originalmap}")
             mesh_mask = read_mask(original, source_dims)
             print(f"Source mask: shape: {mesh_mask.shape}, dims: {source_dims}")
 
             has_year = "year" in original.dimensions
             if has_year and len(original.dimensions["year"]) == 0:
                 raise ValueError("original map has an empty year dimension")
-        with Dataset(args.reference_map) as reference:
+        with Dataset(args.referencemap) as reference:
             target_lon, target_lat, _ = read_grid(reference)
 
         outputs = [scaled_output]
@@ -182,7 +182,7 @@ def main(argv=None):
             outputs.append(original_output)
             print(f"Writing original mask to: {original_output}")
         
-        inputs = {args.original_map.resolve(), args.reference_map.resolve()}
+        inputs = {args.originalmap.resolve(), args.referencemap.resolve()}
         if any(output.resolve() in inputs for output in outputs):
             raise ValueError("an output file would overwrite an input file")
 
