@@ -153,8 +153,8 @@ def write_mask(path, lon, lat, mask):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("originalmap", type=Path, help="original biome map NetCDF file")
-    parser.add_argument("referencemap", type=Path, help="reference grid NetCDF file")
+    parser.add_argument("--originalmap", type=Path, help="original biome map NetCDF file")
+    parser.add_argument("--referencemap", type=Path, help="reference grid NetCDF file")
     args = parser.parse_args(argv)
     original_output = Path("original_mesh_mask.nc")
     scaled_output = Path("scaled_mesh_mask.nc")
