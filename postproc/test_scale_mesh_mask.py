@@ -11,7 +11,16 @@ from netCDF4 import Dataset
 SCRIPT = Path(__file__).with_name("scale_mesh_mask.py")
 
 
-def create_map(path, lon, lat, mask=None, variable="MeanBiomes", year=False, nav=False):
+def add_tmask(dataset, surface, dimensions=("time_counter", "nav_lev", "y", "x")):
+    dataset.createDimension("time_counter", None)
+    dataset.createDimension("nav_lev", 31)
+    variable = dataset.createVariable("tmask", "i1", dimensions, fill_value=-127)
+    variable[0, 0, :, :] = surface
+    variable[0, 1:, :, :] = 1
+
+
+def create_map(path, lon, lat, mask=None, variable="MeanBiomes", year=False, nav=False,
+               tmask=True):
     lon = np.asarray(lon, dtype=float)
     lat = np.asarray(lat, dtype=float)
     with Dataset(path, "w", format="NETCDF4") as dataset:
@@ -28,6 +37,8 @@ def create_map(path, lon, lat, mask=None, variable="MeanBiomes", year=False, nav
             dataset.createVariable(variable, "f8", dims, fill_value=np.nan)[:] = (
                 np.stack([values, values + 1]) if year else values
             )
+        elif tmask:
+            add_tmask(dataset, np.ones(lon.shape, dtype=np.int8))
 
 
 class ScaleMeshMaskTests(unittest.TestCase):
@@ -123,12 +134,83 @@ class ScaleMeshMaskTests(unittest.TestCase):
                     dataset.createDimension(dim, size)
                 dataset.createVariable("nav_lon", "f8", ("time", "x", "y"))[:] = [[[179], [1]]]
                 dataset.createVariable("nav_lat", "f8", ("time", "y", "x"))[:] = [[[19, -19]]]
+                add_tmask(dataset, np.ones((1, 2), dtype=np.int8))
             result = self.run_script(directory, original, reference)
             self.assertEqual(result.returncode, 0, result.stderr)
             with Dataset(directory / "scaled_mesh_mask.nc") as saved:
                 np.testing.assert_array_equal(saved["BiomesMask"][:], [[6, 1]])
             with Dataset(directory / "original_mesh_mask.nc") as saved:
                 np.testing.assert_array_equal(saved["BiomesMask"][:], [[1, 4], [2, 5], [3, 6]])
+
+    def test_surface_tmask_selects_wet_cells_and_preserves_reference_coordinates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            original, reference = directory / "input.nc", directory / "reference.nc"
+            lon = [[0, 90, 180], [0, 90, 180]]
+            lat = [[-20, -20, -20], [20, 20, 20]]
+            create_map(original, lon, lat, [[1, 2, 3], [4, 5, 6]])
+            create_map(reference, lon, lat, nav=True, tmask=False)
+            with Dataset(reference, "a") as dataset:
+                surface = np.ma.array([[1, 0, 1], [0, 1, 1]],
+                                      mask=[[False, False, True], [False, False, False]])
+                add_tmask(dataset, surface)
+            result = self.run_script(directory, original, reference)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with Dataset(directory / "scaled_mesh_mask.nc") as saved:
+                np.testing.assert_array_equal(saved["BiomesMask"][:].filled(-999),
+                                              [[1, -999, -999], [-999, 5, 6]])
+                np.testing.assert_array_equal(saved["lon"][:], lon)
+                np.testing.assert_array_equal(saved["lat"][:], lat)
+
+    def test_transposed_tmask_horizontal_dimensions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            original, reference = directory / "input.nc", directory / "reference.nc"
+            lon = [[0, 90, 180], [0, 90, 180]]
+            lat = [[-20, -20, -20], [20, 20, 20]]
+            create_map(original, lon, lat, [[1, 2, 3], [4, 5, 6]])
+            create_map(reference, lon, lat, tmask=False)
+            with Dataset(reference, "a") as dataset:
+                add_tmask(dataset, [[1, 0], [0, 1], [1, 0]],
+                          dimensions=("time_counter", "nav_lev", "x", "y"))
+            result = self.run_script(directory, original, reference)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with Dataset(directory / "scaled_mesh_mask.nc") as saved:
+                np.testing.assert_array_equal(saved["BiomesMask"][:].filled(-999),
+                                              [[1, -999, 3], [-999, 5, -999]])
+
+    def test_missing_or_invalid_reference_tmask_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            original, reference = directory / "input.nc", directory / "reference.nc"
+            create_map(original, [[0]], [[0]], [[1]])
+            create_map(reference, [[0]], [[0]], tmask=False)
+            result = self.run_script(directory, original, reference)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("reference map must contain tmask", result.stderr)
+            with Dataset(reference, "a") as dataset:
+                dataset.createVariable("tmask", "i1", ("y", "x"))[:] = [[1]]
+            result = self.run_script(directory, original, reference)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("reference tmask dimensions", result.stderr)
+
+    def test_all_land_and_multiple_time_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            original, reference = directory / "input.nc", directory / "reference.nc"
+            create_map(original, [[0]], [[0]], [[1]])
+            create_map(reference, [[0]], [[0]])
+            with Dataset(reference, "a") as dataset:
+                dataset["tmask"][0, 0, :, :] = 0
+            result = self.run_script(directory, original, reference)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with Dataset(directory / "scaled_mesh_mask.nc") as saved:
+                self.assertTrue(np.ma.getmaskarray(saved["BiomesMask"][:]).all())
+            with Dataset(reference, "a") as dataset:
+                dataset["tmask"][1, 0, :, :] = 1
+            result = self.run_script(directory, original, reference)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("exactly one time_counter value", result.stderr)
 
     def test_missing_mask_fails(self):
         with tempfile.TemporaryDirectory() as tmp:

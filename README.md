@@ -19,6 +19,12 @@ the year dimension. Both maps must contain either `lon` and `lat`, or
 variables on the reference grid. These output files are written in the current
 directory and existing outputs are overwritten; input files are never overwritten.
 
+The reference must contain `tmask` with `time_counter`, `nav_lev`, and horizontal
+grid dimensions. Its only time record and surface level (`nav_lev` index 0)
+select the reference cells: biome values are computed only where `tmask == 1`.
+Other cells, including missing `tmask` values, are missing in `BiomesMask`;
+the output coordinates retain the complete reference grid.
+
 On a rectilinear original grid, the nearest longitude and latitude are selected
 independently. On a curvilinear grid, the nearest source coordinate pair is
 selected by Euclidean distance in degrees of longitude and latitude. Longitude

@@ -61,6 +61,28 @@ def read_grid(dataset):
     return lon, lat, (y_dim, x_dim)
 
 
+def read_surface_tmask(dataset, grid_dims, grid_shape):
+    if "tmask" not in dataset.variables:
+        raise ValueError("reference map must contain tmask")
+    variable = dataset.variables["tmask"]
+    dimensions = variable.dimensions
+    expected = ("time_counter", "nav_lev") + grid_dims
+    if len(dimensions) != 4 or set(dimensions) != set(expected):
+        raise ValueError("reference tmask dimensions must be time_counter, nav_lev and the grid dimensions")
+    if len(dataset.dimensions["time_counter"]) != 1:
+        raise ValueError("reference tmask must have exactly one time_counter value")
+    if len(dataset.dimensions["nav_lev"]) == 0:
+        raise ValueError("reference tmask must have at least one nav_lev level")
+    selection = tuple(0 if dim in ("time_counter", "nav_lev") else slice(None) for dim in dimensions)
+    surface = np.ma.asarray(variable[selection])
+    horizontal_dims = tuple(dim for dim in dimensions if dim not in ("time_counter", "nav_lev"))
+    if horizontal_dims != grid_dims:
+        surface = surface.T
+    if surface.shape != grid_shape:
+        raise ValueError("reference tmask shape does not match its coordinates")
+    return np.ma.filled(surface == 1, False)
+
+
 def read_mask(dataset, grid_dims):
     name = next((name for name in ("MeanBiomes", "BiomesMask") if name in dataset.variables), None)
     if name is None:
@@ -112,11 +134,11 @@ def nearest_axis(source, target, longitude=False):
     return result
 
 
-def scale_mask(source_lon, source_lat, mesh_mask, target_lon, target_lat):
+def scale_mask(source_lon, source_lat, mesh_mask, target_lon, target_lat, target_wet):
     if mesh_mask.shape != source_lon.shape:
         raise ValueError("original mask shape does not match its coordinates")
     result = np.full(target_lon.shape, FILL_VALUE, dtype=np.int32)
-    target_valid = np.isfinite(target_lon) & np.isfinite(target_lat)
+    target_valid = target_wet
     source_valid = np.isfinite(source_lon) & np.isfinite(source_lat)
     if not np.any(source_valid):
         raise ValueError("original map has no valid coordinates")
@@ -182,7 +204,8 @@ def main(argv=None):
             if has_year and len(original.dimensions["year"]) == 0:
                 raise ValueError("original map has an empty year dimension")
         with Dataset(args.referencemap) as reference:
-            target_lon, target_lat, _ = read_grid(reference)
+            target_lon, target_lat, target_dims = read_grid(reference)
+            target_wet = read_surface_tmask(reference, target_dims, target_lon.shape)
 
         outputs = [scaled_output]
         if has_year:
@@ -209,7 +232,7 @@ def main(argv=None):
                 mesh_mask = read_mask(saved_original, ("y", "x"))
 
         print(f"Scaling mask from original grid to reference grid.")
-        scaled = scale_mask(source_lon, source_lat, mesh_mask, target_lon, target_lat)
+        scaled = scale_mask(source_lon, source_lat, mesh_mask, target_lon, target_lat, target_wet)
 
         print(f"Writing scaled mask to: {scaled_output}")
         write_mask(scaled_output, target_lon, target_lat, scaled)
