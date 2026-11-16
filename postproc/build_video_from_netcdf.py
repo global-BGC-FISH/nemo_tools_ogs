@@ -10,8 +10,6 @@ INPUTS:
 - timefreq: Time frequency of the NetCDF files (e.g., '1y', '1m', '1d').
 - label: Label of the NetCDF files (e.g., 'ptrc_T', 'diad_T').
 - outvar: Name of the variable to be plotted from the NetCDF files.
-- output-dir: Directory where the generated PNG frames and optional MP4 video will be saved 
-  (optional, default is a subdirectory that starts with 'video_frames').
 - video-file: Flag to indicate whether to generate an MP4 video from the frames (optional, default is False).
 - fps: Frames per second for the MP4 video (optional, default is 4).
 - depth: Optional depth index for variables with a depth-like dimension. 
@@ -472,7 +470,6 @@ def parse_args(argv=None):
     parser.add_argument("--timefreq", required=True, help="Sampling interval, e.g. 1y, 1m, 2m, 5d, 1d, 15d")
     parser.add_argument("--label", required=True, help="NetCDF family label, e.g. ptrc_T")
     parser.add_argument("--outvar", required=True, help="Variable to extract from each file")
-    parser.add_argument("--output-dir", default=None, help="Directory where PNG frames and the MP4 video will be saved")
     parser.add_argument("--video-file", action="store_true", help="Generate the MP4 video in the output directory")
     parser.add_argument("--fps", type=int, default=4, help="Frames-per-second used for the MP4 export")
     parser.add_argument("--depth", type=int, default=None, help="Depth level to extract for variables with a depth-like dimension; defaults to 0 (surface layer)")
@@ -485,10 +482,15 @@ def main(argv=None):
     files = collect_matching_files(exppath, args.timefreq, args.label)
     validate_file_sequence(files, args.outvar)
 
-    output_dir = Path(args.output_dir) if args.output_dir else exppath / f"video_frames_{args.timefreq}_{args.label}_{args.outvar}"
+    slices_by_file = build_slices_dict(exppath, args.timefreq, args.label, args.outvar, depth=args.depth)
+    depth_level = next(iter(slices_by_file.values()), {}).get("depth_level")
+    depth_value = depth_level if depth_level is not None else 0
+    if not 0 <= depth_value <= 999:
+        raise ValueError(f"Depth level {depth_value} cannot be represented as a three-digit output suffix.")
+    padded_depth_level = f"{depth_value:03d}"
+    output_dir = exppath / f"video_frames_{args.timefreq}_{args.label}_{args.outvar}_dlev{padded_depth_level}"
     output_dir.mkdir(parents=True, exist_ok=True)
     print(f"Output directory: {output_dir.resolve()}")
-    slices_by_file = build_slices_dict(exppath, args.timefreq, args.label, args.outvar, depth=args.depth)
     vmin, vmax = _determine_global_color_range(slices_by_file)
     frames = build_frames(slices_by_file, output_dir, args.outvar, vmin=vmin, vmax=vmax)
 
