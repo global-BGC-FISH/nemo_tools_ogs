@@ -90,6 +90,7 @@ def read_mask(dataset, grid_dims):
         print(test)
         print(values[valid][test])
         print("WARNING: original mask contains non-integer biome values, approximately rounding to nearest integer")
+        print(f"Number of non-integer biome values: {np.count_nonzero(test)}")
         values[valid] = np.rint(values[valid])
         new_test = values[valid] != np.floor(values[valid])
         print("new_test with rounded values (must be False):", np.any(new_test))

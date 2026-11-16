@@ -151,6 +151,7 @@ class ScaleMeshMaskTests(unittest.TestCase):
             result = self.run_script(directory, original, reference)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("WARNING: original mask contains non-integer biome values", result.stdout)
+            self.assertIn("Number of non-integer biome values: 5", result.stdout)
             for name in ("original_mesh_mask.nc", "scaled_mesh_mask.nc"):
                 with Dataset(directory / name) as saved:
                     np.testing.assert_array_equal(
