@@ -18,6 +18,29 @@ if no eligible inputs are found, the command fails. `CHL_TOT` is the
 element-wise sum multiplied by 1000, in mgChl/m3. Missing values in either
 input remain missing in the output.
 
+## Compute regional monthly total chlorophyll means
+
+`postproc/compute_regional_total_chl_means.py` requires Python, NumPy, pandas
+and netCDF4:
+
+```text
+python postproc/compute_regional_total_chl_means.py --expdir /absolute/path/EXP00 --bmaskspath /absolute/path/biomes_masks_scaled.nc --masktype mean
+```
+
+`--masktype` is `mean` (the default) or `core`. The mask file must contain both
+`MeanMaskScaled` and `CoreMaskScaled`. The script processes
+`POST_1m_YYYY0101_YYYY1231_CHL_TOT.nc` files with `CHL_TOT` and matching y/x
+sizes. It reports and skips files missing the variable or with mismatched
+sizes; if none qualify, it fails. Each selected file must contain exactly 12
+time records and at least one depth.
+
+The output `POST_mask_MASKTYPE_YYYY0101_YYYY1231_monthly_CHL_TOT_means.csv`
+is written in the experiment directory, replacing an existing file. Its 17
+rows correspond in order to regions 1 through 17, and its 12 columns, headed
+1 through 12, correspond to the months. Means are unweighted across valid
+surface pixels (`deptht` index 0). Masked and non-finite chlorophyll values
+are excluded; a region/month without valid pixels is blank.
+
 ## Rescale a biome mask
 
 `postproc/scale_mesh_mask.py` transfers the 17 biome categories from an
