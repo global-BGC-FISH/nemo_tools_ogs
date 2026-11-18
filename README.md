@@ -77,6 +77,22 @@ through `17` and 12 monthly data rows. The option is ignored with a warning
 in concatenate mode. Output names include `_satcmp` and/or `_bfmcmp` when
 the corresponding comparisons are plotted.
 
+## Plot original and scaled biome masks
+
+`postproc/plot_masks.py` requires Python, NumPy, Matplotlib and netCDF4:
+
+```text
+python postproc/plot_masks.py --origmask /absolute/path/original.nc --scaledmasks /absolute/path/scaled.nc --masktype mean
+```
+
+`--masktype` is `mean` or `core`. The corresponding `MeanMask` and
+`MeanMaskScaled` or `CoreMask` and `CoreMaskScaled` variables must be present
+and two-dimensional. The script writes `biome_masks_MASKTYPE.png` in the
+current directory, replacing an existing image. The original grid is on the
+left and the scaled grid on the right, shown by grid index with a shared
+discrete palette for regions 1–17. Missing and out-of-range values are blank;
+out-of-range values generate a warning.
+
 ## Rescale a biome mask
 
 `postproc/scale_mesh_mask.py` transfers the 17 biome categories from an
