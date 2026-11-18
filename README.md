@@ -47,23 +47,29 @@ are excluded; a region/month without valid pixels is blank.
 Matplotlib:
 
 ```text
-python postproc/plot_regional_total_chl_means.py --expdir /absolute/path/EXP00 --masktype mean --year all
+python postproc/plot_regional_total_chl_means.py --expdir /absolute/path/EXP00 --masktype mean --year all --dispose overlap
 ```
 
 `--masktype` defaults to `mean` and also accepts `core`. `--year` is `all`
 or a 1- to 4-digit year (padded with zeros). The script reads matching
 `POST_mask_MASKTYPE_1m_YYYY_CHL_TOT_means.csv` files and writes
-`POST_mask_MASKTYPE_YEAR_monthly_CHL_TOT_means.png` in the experiment
-directory, replacing an existing image. `all` overlays the years using
-progressively darker red for later years by default. With `--year all`,
-`--dispose overlap` selects that default, while `--dispose concatenate`
+`POST_mask_MASKTYPE_1m_YEAR_CHL_TOT_means.png` in the experiment
+directory, replacing an existing image. With `--year all`, `--dispose` is
+required: `overlap` overlays the years using progressively darker red for
+later years, while `concatenate`
 places the available years consecutively in chronological order, with
 year labels on the x-axis. The concatenated plot is saved separately as
-`POST_mask_MASKTYPE_all_monthly_CHL_TOT_means_concatenate.png`. No intervals
+`POST_mask_MASKTYPE_1m_all_CHL_TOT_means_concatenate.png`. No intervals
 are inserted for years without a CSV file. `--dispose` cannot be used with a
 specific year; if supplied, it is ignored with a warning. Each figure contains
 17 region plots; missing CSV values
 appear as gaps. No map insets are drawn.
+
+For a single year or overlapping years, `--satcompare /absolute/path/satellite.csv`
+adds a blue CMEMS line to each region plot. The CSV must have region headers
+`1` through `17` and 357 daily data rows. Daily positions follow the template:
+0 through 356 on the 360-day axis. The option is ignored with a warning in
+concatenate mode.
 
 ## Rescale a biome mask
 

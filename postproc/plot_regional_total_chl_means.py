@@ -52,7 +52,22 @@ def read_means(path):
         raise ValueError(f"{path}: CSV contains a non-numeric value") from exc
 
 
-def make_figure(years, data, masktype, dispose="overlap"):
+def read_satellite(path):
+    with path.open(newline="", encoding="utf-8") as stream:
+        rows = list(csv.reader(stream))
+    expected = [str(region) for region in range(1, 18)]
+    if (len(rows) != 358 or len(rows[0]) != 17 or set(rows[0]) != set(expected)
+            or any(len(row) != 17 for row in rows[1:])):
+        raise ValueError(f"{path}: expected region headers 1-17 and 357 rows of 17 values")
+    indices = [rows[0].index(region) for region in expected]
+    try:
+        return np.array([[float(row[index]) if row[index].strip() else np.nan
+                          for index in indices] for row in rows[1:]], dtype=float)
+    except ValueError as exc:
+        raise ValueError(f"{path}: satellite CSV contains a non-numeric value") from exc
+
+
+def make_figure(years, data, masktype, dispose="overlap", satellite=None):
     fig, axes = plt.subplots(6, 3, figsize=(20, 20))
     axes = axes.ravel()
     colors = plt.get_cmap("Reds")(np.linspace(0.45, 0.95, len(years)))
@@ -78,10 +93,20 @@ def make_figure(years, data, masktype, dispose="overlap"):
             ax.set_xticks(MONTH_POSITIONS)
             ax.set_xticklabels(MONTHS)
             ax.set_xlim(0, 360)
+            if satellite is not None:
+                ax.plot(np.arange(357), satellite[:, region], color="blue",
+                        linestyle="--", label="CMEMS-mean")
         ax.set_title(f"Region {region + 1}")
         ax.set_ylabel("CHL_TOT (mgChl/m3)")
     axes[17].set_visible(False)
-    fig.legend([axes[0].lines[-1]], ["NEMO-mean"], loc="upper center",
+    has_satellite = satellite is not None and dispose == "overlap"
+    if has_satellite:
+        handles = [axes[0].lines[-2], axes[0].lines[-1]]
+        labels = ["NEMO-mean", "CMEMS-mean"]
+    else:
+        handles = [axes[0].lines[-1]]
+        labels = ["NEMO-mean"]
+    fig.legend(handles, labels, loc="upper center",
                bbox_to_anchor=(0.5, 0.97))
     title = f"Monthly total chlorophyll: {masktype} mask"
     if len(years) == 1:
@@ -121,6 +146,7 @@ def main(argv=None):
                         help="Year (1 to 4 digits) or 'all'")
     parser.add_argument("--dispose", choices=("overlap", "concatenate"),
                         help="With --year all, overlap (default) or concatenate years")
+    parser.add_argument("--satcompare", help="Absolute path to daily satellite comparison CSV")
     args = parser.parse_args(argv)
     if args.year != "all" and args.dispose is not None:
         print("Warning: --dispose is ignored unless --year is all", file=sys.stderr)
@@ -136,7 +162,17 @@ def main(argv=None):
             raise ValueError(f"No matching {args.masktype} mask CSV files for {args.year} in {expdir}")
         years = [year for year, _ in files]
         data = [read_means(path) for _, path in files]
-        fig = make_figure(years, data, args.masktype, dispose)
+        satellite = None
+        if args.satcompare is not None:
+            if dispose == "concatenate":
+                print("Warning: --satcompare is ignored in concatenate mode", file=sys.stderr)
+            else:
+                satpath = Path(args.satcompare).expanduser()
+                if not satpath.is_absolute() or not satpath.is_file():
+                    raise ValueError("--satcompare must be an absolute path to an existing file")
+                satellite = read_satellite(satpath)
+                print("CMEMS sat values will be plotted")
+        fig = make_figure(years, data, args.masktype, dispose, satellite)
         try:
             suffix = f"_{dispose}" if args.year == "all" else ""
             output = expdir / f"POST_mask_{args.masktype}_1m_{args.year}_CHL_TOT_means{suffix}.png"

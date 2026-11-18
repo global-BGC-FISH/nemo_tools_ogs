@@ -27,6 +27,16 @@ def create_csv(expdir, year, masktype="mean"):
     return path
 
 
+def create_satellite_csv(path):
+    with path.open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        regions = list(range(17, 0, -1))
+        writer.writerow(regions)
+        for day in range(357):
+            writer.writerow([region * 1000 + day for region in regions])
+    return path
+
+
 class PlotRegionalTotalChlMeansTests(unittest.TestCase):
     def run_script(self, directory, year, *args):
         return subprocess.run(
@@ -69,7 +79,7 @@ class PlotRegionalTotalChlMeansTests(unittest.TestCase):
                 plt.close(figure)
             result = self.run_script(expdir, "all", "--dispose", "overlap")
             self.assertEqual(result.returncode, 0, result.stderr)
-            output = expdir / "POST_mask_mean_all_monthly_CHL_TOT_means_overlap.png"
+            output = expdir / "POST_mask_mean_1m_all_CHL_TOT_means_overlap.png"
             self.assertTrue(output.is_file())
             self.assertGreater(plt.imread(output).size, 0)
 
@@ -80,8 +90,8 @@ class PlotRegionalTotalChlMeansTests(unittest.TestCase):
             create_csv(expdir, "0002", "mean")
             result = self.run_script(expdir, "2", "--masktype", "core")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue((expdir / "POST_mask_core_0002_monthly_CHL_TOT_means.png").is_file())
-            self.assertFalse((expdir / "POST_mask_mean_0002_monthly_CHL_TOT_means.png").exists())
+            self.assertTrue((expdir / "POST_mask_core_1m_0002_CHL_TOT_means.png").is_file())
+            self.assertFalse((expdir / "POST_mask_mean_1m_0002_CHL_TOT_means.png").exists())
 
     def test_concatenate_plots_one_ordered_line_per_region_with_year_ticks(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -110,7 +120,7 @@ class PlotRegionalTotalChlMeansTests(unittest.TestCase):
                 plt.close(figure)
             result = self.run_script(expdir, "all", "--dispose", "concatenate")
             self.assertEqual(result.returncode, 0, result.stderr)
-            output = expdir / "POST_mask_mean_all_monthly_CHL_TOT_means_concatenate.png"
+            output = expdir / "POST_mask_mean_1m_all_CHL_TOT_means_concatenate.png"
             self.assertTrue(output.is_file())
             self.assertGreater(plt.imread(output).size, 0)
 
@@ -118,7 +128,7 @@ class PlotRegionalTotalChlMeansTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             expdir = Path(tmp)
             create_csv(expdir, "0001")
-            output = expdir / "POST_mask_mean_0001_monthly_CHL_TOT_means.png"
+            output = expdir / "POST_mask_mean_1m_0001_CHL_TOT_means.png"
             baseline = self.run_script(expdir, "1")
             self.assertEqual(baseline.returncode, 0, baseline.stderr)
             expected = output.read_bytes()
@@ -130,7 +140,63 @@ class PlotRegionalTotalChlMeansTests(unittest.TestCase):
             self.assertNotEqual(self.run_script(expdir, "all", "--dispose", "invalid").returncode, 0)
             result = self.run_script(expdir, "all", "--dispose", "overlap")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue((expdir / "POST_mask_mean_all_monthly_CHL_TOT_means_overlap.png").is_file())
+            self.assertTrue((expdir / "POST_mask_mean_1m_all_CHL_TOT_means_overlap.png").is_file())
+
+    def test_satellite_data_plotted_by_region_for_single_and_overlapping_years(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            expdir = Path(tmp)
+            create_csv(expdir, "0001")
+            create_csv(expdir, "0002")
+            satpath = create_satellite_csv(expdir / "satellite.csv")
+            satellite = plotter.read_satellite(satpath)
+            for years in (["0001"], ["0001", "0002"]):
+                data = [plotter.read_means(expdir / f"POST_mask_mean_1m_{year}_CHL_TOT_means.csv")
+                        for year in years]
+                figure = plotter.make_figure(years, data, "mean", satellite=satellite)
+                try:
+                    self.assertEqual([text.get_text() for text in figure.legends[0].get_texts()],
+                                     ["NEMO-mean", "CMEMS-mean"])
+                    for region in range(17):
+                        lines = figure.axes[region].lines
+                        self.assertEqual(len(lines), len(years) + 1)
+                        satline = lines[-1]
+                        self.assertEqual(satline.get_color(), "blue")
+                        self.assertEqual(satline.get_label(), "CMEMS-mean")
+                        np.testing.assert_array_equal(satline.get_xdata(), np.arange(357))
+                        np.testing.assert_array_equal(satline.get_ydata(),
+                                                      (region + 1) * 1000 + np.arange(357))
+                finally:
+                    plt.close(figure)
+            for year, args in (("1", ()), ("all", ("--dispose", "overlap"))):
+                result = self.run_script(expdir, year, *args, "--satcompare", str(satpath))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("CMEMS sat values will be plotted", result.stdout)
+
+    def test_satellite_concatenation_is_ignored_and_invalid_csv_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            expdir = Path(tmp)
+            create_csv(expdir, "0001")
+            satpath = expdir / "satellite.csv"
+            result = self.run_script(expdir, "all", "--dispose", "concatenate",
+                                     "--satcompare", str(satpath))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("--satcompare is ignored", result.stderr)
+            self.assertNotIn("CMEMS sat values will be plotted", result.stdout)
+
+            for value in (str(satpath), "relative.csv", ""):
+                result = self.run_script(expdir, "1", "--satcompare", value)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--satcompare must be an absolute path", result.stderr)
+            satpath.write_text("1,2\n3,4\n")
+            result = self.run_script(expdir, "1", "--satcompare", str(satpath))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("357 rows of 17 values", result.stderr)
+            create_satellite_csv(satpath)
+            with satpath.open("a", newline="") as stream:
+                csv.writer(stream).writerow([0] * 17)
+            result = self.run_script(expdir, "1", "--satcompare", str(satpath))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("357 rows of 17 values", result.stderr)
 
     def test_invalid_arguments_missing_and_malformed_csv_report_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -145,7 +211,7 @@ class PlotRegionalTotalChlMeansTests(unittest.TestCase):
             result = self.run_script(expdir, "1")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("17 rows of 12 values", result.stderr)
-            self.assertFalse((expdir / "POST_mask_mean_0001_monthly_CHL_TOT_means.png").exists())
+            self.assertFalse((expdir / "POST_mask_mean_1m_0001_CHL_TOT_means.png").exists())
             path.write_text(",".join(str(i) for i in range(1, 13)) + "\n"
                             + ("1,2,3,4,5,6,7,8,9,10,11,wrong\n" * 17))
             result = self.run_script(expdir, "1")
