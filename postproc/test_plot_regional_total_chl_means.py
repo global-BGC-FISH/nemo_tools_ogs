@@ -112,18 +112,23 @@ class PlotRegionalTotalChlMeansTests(unittest.TestCase):
             self.assertTrue(output.is_file())
             self.assertGreater(plt.imread(output).size, 0)
 
-    def test_dispose_is_only_accepted_with_all_years(self):
+    def test_dispose_is_ignored_with_warning_for_single_year(self):
         with tempfile.TemporaryDirectory() as tmp:
             expdir = Path(tmp)
             create_csv(expdir, "0001")
+            output = expdir / "POST_mask_mean_0001_monthly_CHL_TOT_means.png"
+            baseline = self.run_script(expdir, "1")
+            self.assertEqual(baseline.returncode, 0, baseline.stderr)
+            expected = output.read_bytes()
             for dispose in ("overlap", "concatenate"):
                 result = self.run_script(expdir, "1", "--dispose", dispose)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("only be used with --year all", result.stderr)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Warning: --dispose is ignored unless --year is all", result.stderr)
+                self.assertEqual(output.read_bytes(), expected)
             self.assertNotEqual(self.run_script(expdir, "all", "--dispose", "invalid").returncode, 0)
             result = self.run_script(expdir, "all", "--dispose", "overlap")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue((expdir / "POST_mask_mean_all_monthly_CHL_TOT_means.png").is_file())
+            self.assertTrue((expdir / "POST_mask_mean_all_monthly_CHL_TOT_means_overlap.png").is_file())
 
     def test_invalid_arguments_missing_and_malformed_csv_report_errors(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -61,7 +61,8 @@ places the available years consecutively in chronological order, with
 year labels on the x-axis. The concatenated plot is saved separately as
 `POST_mask_MASKTYPE_all_monthly_CHL_TOT_means_concatenate.png`. No intervals
 are inserted for years without a CSV file. `--dispose` cannot be used with a
-specific year. Each figure contains 17 region plots; missing CSV values
+specific year; if supplied, it is ignored with a warning. Each figure contains
+17 region plots; missing CSV values
 appear as gaps. No map insets are drawn.
 
 ## Rescale a biome mask

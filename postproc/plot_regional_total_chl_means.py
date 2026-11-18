@@ -126,8 +126,10 @@ def main(argv=None):
                         help="With --year all, overlap (default) or concatenate years")
     args = parser.parse_args(argv)
     if args.year != "all" and args.dispose is not None:
-        parser.error("--dispose may only be used with --year all")
-    dispose = args.dispose or "overlap"
+        print("Warning: --dispose is ignored unless --year is all", file=sys.stderr)
+    if args.year == "all" and args.dispose is None:
+        parser.error("--dispose is required when --year is all")
+    dispose = args.dispose if args.year == "all" else "overlap"
     expdir = Path(args.expdir).expanduser()
     if not expdir.is_absolute() or not expdir.is_dir():
         parser.error("--expdir must be an absolute path to an existing directory")
