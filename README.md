@@ -71,6 +71,12 @@ adds a blue CMEMS line to each region plot. The CSV must have region headers
 0 through 356 on the 360-day axis. The option is ignored with a warning in
 concatenate mode.
 
+`--bfmcompare /absolute/path/bfm.csv` similarly adds a green BFM line to
+single-year and overlapping plots. Its CSV must have region headers `1`
+through `17` and 12 monthly data rows. The option is ignored with a warning
+in concatenate mode. Output names include `_satcmp` and/or `_bfmcmp` when
+the corresponding comparisons are plotted.
+
 ## Rescale a biome mask
 
 `postproc/scale_mesh_mask.py` transfers the 17 biome categories from an

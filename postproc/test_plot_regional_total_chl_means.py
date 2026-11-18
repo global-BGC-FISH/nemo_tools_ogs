@@ -37,6 +37,16 @@ def create_satellite_csv(path):
     return path
 
 
+def create_bfm_csv(path):
+    with path.open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        regions = list(range(17, 0, -1))
+        writer.writerow(regions)
+        for month in range(12):
+            writer.writerow([region * 100 + month for region in regions])
+    return path
+
+
 class PlotRegionalTotalChlMeansTests(unittest.TestCase):
     def run_script(self, directory, year, *args):
         return subprocess.run(
@@ -155,7 +165,7 @@ class PlotRegionalTotalChlMeansTests(unittest.TestCase):
                 figure = plotter.make_figure(years, data, "mean", satellite=satellite)
                 try:
                     self.assertEqual([text.get_text() for text in figure.legends[0].get_texts()],
-                                     ["NEMO-mean", "CMEMS-mean"])
+                                     ["NEMO-mean", "CMEMS-values"])
                     for region in range(17):
                         lines = figure.axes[region].lines
                         self.assertEqual(len(lines), len(years) + 1)
@@ -197,6 +207,85 @@ class PlotRegionalTotalChlMeansTests(unittest.TestCase):
             result = self.run_script(expdir, "1", "--satcompare", str(satpath))
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("357 rows of 17 values", result.stderr)
+
+    def test_bfm_line_and_legends_for_comparison_combinations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            expdir = Path(tmp)
+            bfm = plotter.read_bfm(create_bfm_csv(expdir / "bfm.csv"))
+            satellite = plotter.read_satellite(create_satellite_csv(expdir / "satellite.csv"))
+            years = ["0001", "0002"]
+            data = [np.full((17, 12), value) for value in (1, 2)]
+            for bfm_values, satellite_values in ((None, None), (bfm, None),
+                                                  (None, satellite), (bfm, satellite)):
+                figure = plotter.make_figure(years, data, "mean",
+                                             satellite=satellite_values, bfm=bfm_values)
+                try:
+                    labels = ["NEMO-mean"]
+                    if bfm_values is not None:
+                        labels.append("BFM-mean")
+                    if satellite_values is not None:
+                        labels.append("CMEMS-values")
+                    legend = figure.legends[0]
+                    self.assertEqual([text.get_text() for text in legend.get_texts()], labels)
+                    for region in range(17):
+                        lines = figure.axes[region].lines
+                        self.assertEqual(len(lines), 2 + len(labels) - 1)
+                        if bfm_values is not None:
+                            line = lines[2]
+                            self.assertEqual(line.get_color(), "green")
+                            np.testing.assert_array_equal(line.get_xdata(), plotter.MONTH_POSITIONS)
+                            np.testing.assert_array_equal(line.get_ydata(),
+                                                          (region + 1) * 100 + np.arange(12))
+                        if satellite_values is not None:
+                            self.assertEqual(lines[-1].get_color(), "blue")
+                    handles = legend.legend_handles
+                    np.testing.assert_array_equal(handles[0].get_color(),
+                                                  figure.axes[0].lines[1].get_color())
+                    if bfm_values is not None:
+                        self.assertEqual(handles[1].get_color(), "green")
+                    if satellite_values is not None:
+                        self.assertEqual(handles[-1].get_color(), "blue")
+                finally:
+                    plt.close(figure)
+
+    def test_bfm_cli_suffixes_ignored_mode_and_invalid_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            expdir = Path(tmp)
+            create_csv(expdir, "0001")
+            bfmpath = create_bfm_csv(expdir / "bfm.csv")
+            satpath = create_satellite_csv(expdir / "satellite.csv")
+            result = self.run_script(expdir, "1", "--bfmcompare", str(bfmpath))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("BFM values will be plotted", result.stdout)
+            self.assertTrue((expdir / "POST_mask_mean_1m_0001_CHL_TOT_means_bfmcmp.png").is_file())
+            result = self.run_script(expdir, "all", "--dispose", "overlap",
+                                     "--bfmcompare", str(bfmpath), "--satcompare", str(satpath))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((expdir / "POST_mask_mean_1m_all_CHL_TOT_means_overlap_satcmp_bfmcmp.png").is_file())
+            result = self.run_script(expdir, "all", "--dispose", "concatenate",
+                                     "--bfmcompare", str(expdir / "missing.csv"))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("--bfmcompare is ignored", result.stderr)
+            self.assertNotIn("BFM values will be plotted", result.stdout)
+            self.assertTrue((expdir / "POST_mask_mean_1m_all_CHL_TOT_means_concatenate.png").is_file())
+            self.assertFalse((expdir / "POST_mask_mean_1m_all_CHL_TOT_means_concatenate_bfmcmp.png").exists())
+            for value in (str(expdir / "missing.csv"), "relative.csv", ""):
+                result = self.run_script(expdir, "1", "--bfmcompare", value)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--bfmcompare must be an absolute path", result.stderr)
+            bfmpath.write_text("1,2\n3,4\n")
+            result = self.run_script(expdir, "1", "--bfmcompare", str(bfmpath))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("12 rows of 17 values", result.stderr)
+            create_bfm_csv(bfmpath)
+            with bfmpath.open(newline="") as stream:
+                rows = list(csv.reader(stream))
+            rows[1][0] = "invalid"
+            with bfmpath.open("w", newline="") as stream:
+                csv.writer(stream).writerows(rows)
+            result = self.run_script(expdir, "1", "--bfmcompare", str(bfmpath))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("BFM CSV contains a non-numeric value", result.stderr)
 
     def test_invalid_arguments_missing_and_malformed_csv_report_errors(self):
         with tempfile.TemporaryDirectory() as tmp:

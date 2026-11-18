@@ -52,22 +52,30 @@ def read_means(path):
         raise ValueError(f"{path}: CSV contains a non-numeric value") from exc
 
 
-def read_satellite(path):
+def read_region_comparison(path, count, label):
     with path.open(newline="", encoding="utf-8") as stream:
         rows = list(csv.reader(stream))
     expected = [str(region) for region in range(1, 18)]
-    if (len(rows) != 358 or len(rows[0]) != 17 or set(rows[0]) != set(expected)
+    if (len(rows) != count + 1 or len(rows[0]) != 17 or set(rows[0]) != set(expected)
             or any(len(row) != 17 for row in rows[1:])):
-        raise ValueError(f"{path}: expected region headers 1-17 and 357 rows of 17 values")
+        raise ValueError(f"{path}: expected region headers 1-17 and {count} rows of 17 values")
     indices = [rows[0].index(region) for region in expected]
     try:
         return np.array([[float(row[index]) if row[index].strip() else np.nan
                           for index in indices] for row in rows[1:]], dtype=float)
     except ValueError as exc:
-        raise ValueError(f"{path}: satellite CSV contains a non-numeric value") from exc
+        raise ValueError(f"{path}: {label} CSV contains a non-numeric value") from exc
 
 
-def make_figure(years, data, masktype, dispose="overlap", satellite=None):
+def read_satellite(path):
+    return read_region_comparison(path, 357, "satellite")
+
+
+def read_bfm(path):
+    return read_region_comparison(path, 12, "BFM")
+
+
+def make_figure(years, data, masktype, dispose="overlap", satellite=None, bfm=None):
     fig, axes = plt.subplots(6, 3, figsize=(20, 20))
     axes = axes.ravel()
     colors = plt.get_cmap("Reds")(np.linspace(0.45, 0.95, len(years)))
@@ -93,6 +101,8 @@ def make_figure(years, data, masktype, dispose="overlap", satellite=None):
             ax.set_xticks(MONTH_POSITIONS)
             ax.set_xticklabels(MONTHS)
             ax.set_xlim(0, 360)
+            if bfm is not None:
+                ax.plot(MONTH_POSITIONS, bfm[:, region], color="green", label="BFM-mean")
             if satellite is not None:
                 ax.plot(np.arange(357), satellite[:, region], color="blue",
                         linestyle="--", label="CMEMS-mean")
@@ -100,9 +110,16 @@ def make_figure(years, data, masktype, dispose="overlap", satellite=None):
         ax.set_ylabel("CHL_TOT (mgChl/m3)")
     axes[17].set_visible(False)
     has_satellite = satellite is not None and dispose == "overlap"
-    if has_satellite:
+    has_bfm = bfm is not None and dispose == "overlap"
+    if has_satellite and has_bfm:
+        handles = [axes[0].lines[-3], axes[0].lines[-2], axes[0].lines[-1]]
+        labels = ["NEMO-mean", "BFM-mean", "CMEMS-values"]
+    elif has_satellite:
         handles = [axes[0].lines[-2], axes[0].lines[-1]]
-        labels = ["NEMO-mean", "CMEMS-mean"]
+        labels = ["NEMO-mean", "CMEMS-values"]
+    elif has_bfm:
+        handles = [axes[0].lines[-2], axes[0].lines[-1]]
+        labels = ["NEMO-mean", "BFM-mean"]
     else:
         handles = [axes[0].lines[-1]]
         labels = ["NEMO-mean"]
@@ -147,6 +164,7 @@ def main(argv=None):
     parser.add_argument("--dispose", choices=("overlap", "concatenate"),
                         help="With --year all, overlap (default) or concatenate years")
     parser.add_argument("--satcompare", help="Absolute path to daily satellite comparison CSV")
+    parser.add_argument("--bfmcompare", help="Absolute path to monthly BFM comparison CSV")
     args = parser.parse_args(argv)
     if args.year != "all" and args.dispose is not None:
         print("Warning: --dispose is ignored unless --year is all", file=sys.stderr)
@@ -172,11 +190,23 @@ def main(argv=None):
                     raise ValueError("--satcompare must be an absolute path to an existing file")
                 satellite = read_satellite(satpath)
                 print("CMEMS sat values will be plotted")
-        fig = make_figure(years, data, args.masktype, dispose, satellite)
+        bfm = None
+        if args.bfmcompare is not None:
+            if dispose == "concatenate":
+                print("Warning: --bfmcompare is ignored in concatenate mode", file=sys.stderr)
+            else:
+                bfmpath = Path(args.bfmcompare).expanduser()
+                if not bfmpath.is_absolute() or not bfmpath.is_file():
+                    raise ValueError("--bfmcompare must be an absolute path to an existing file")
+                bfm = read_bfm(bfmpath)
+                print("BFM values will be plotted")
+        fig = make_figure(years, data, args.masktype, dispose, satellite, bfm)
         try:
             suffix = f"_{dispose}" if args.year == "all" else ""
             if args.satcompare is not None and dispose == "overlap":
                 suffix += "_satcmp"
+            if args.bfmcompare is not None and dispose == "overlap":
+                suffix += "_bfmcmp"
             output = expdir / f"POST_mask_{args.masktype}_1m_{args.year}_CHL_TOT_means{suffix}.png"
             save_figure(fig, output)
         finally:
