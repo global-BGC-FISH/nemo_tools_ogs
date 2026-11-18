@@ -41,6 +41,29 @@ rows correspond in order to regions 1 through 17, and its 12 columns, headed
 surface pixels (`deptht` index 0). Masked and non-finite chlorophyll values
 are excluded; a region/month without valid pixels is blank.
 
+## Plot regional monthly total chlorophyll means
+
+`postproc/plot_regional_total_chl_means.py` requires Python, NumPy and
+Matplotlib:
+
+```text
+python postproc/plot_regional_total_chl_means.py --expdir /absolute/path/EXP00 --masktype mean --year all
+```
+
+`--masktype` defaults to `mean` and also accepts `core`. `--year` is `all`
+or a 1- to 4-digit year (padded with zeros). The script reads matching
+regional-means CSV files and writes
+`POST_mask_MASKTYPE_YEAR_monthly_CHL_TOT_means.png` in the experiment
+directory, replacing an existing image. `all` overlays the years using
+progressively darker red for later years by default. With `--year all`,
+`--dispose overlap` selects that default, while `--dispose concatenate`
+places the available years consecutively in chronological order, with
+year labels on the x-axis. The concatenated plot is saved separately as
+`POST_mask_MASKTYPE_all_monthly_CHL_TOT_means_concatenate.png`. No intervals
+are inserted for years without a CSV file. `--dispose` cannot be used with a
+specific year. Each figure contains 17 region plots; missing CSV values
+appear as gaps. No map insets are drawn.
+
 ## Rescale a biome mask
 
 `postproc/scale_mesh_mask.py` transfers the 17 biome categories from an
