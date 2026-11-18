@@ -1,6 +1,23 @@
 # nemo_tools_ogs
 This repository contains tools to install NEMO Ocean Engine v5.0.1 on Leonardo and G100 CINECA Clusters, to download compressed archives containing NetCDF files of initial conditions for ORCA2_ICE_PISCES configuration and set the namelist files properly, to set the namelist files for restarting the ORCA2_ICE_PISCES configuration
 
+## Generate monthly total chlorophyll
+
+`postproc/generate_monthly_total_chl.py` requires Python and netCDF4:
+
+```text
+python postproc/generate_monthly_total_chl.py --expdir /absolute/path/EXP00 --prefixout ORCA2
+```
+
+The experiment directory must exist and end in `EXPNN`, where `NN` is two
+digits. For each `ORCA2_1m_YYYY0101_YYYY1231_ptrc_T.nc` containing both `NCHL`
+and `DCHL`, the script writes
+`PREFIX_1m_YYYY0101_YYYY1231_CHL_TOT.nc` in that directory, replacing any
+existing output of that name. Missing input variables are reported and skipped;
+if no eligible inputs are found, the command fails. `CHL_TOT` is the
+element-wise sum multiplied by 1000, in mgChl/m3. Missing values in either
+input remain missing in the output.
+
 ## Rescale a biome mask
 
 `postproc/scale_mesh_mask.py` transfers the 17 biome categories from an
