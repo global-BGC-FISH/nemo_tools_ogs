@@ -175,6 +175,8 @@ def main(argv=None):
         fig = make_figure(years, data, args.masktype, dispose, satellite)
         try:
             suffix = f"_{dispose}" if args.year == "all" else ""
+            if args.satcompare is not None and dispose == "overlap":
+                suffix += "_satcmp"
             output = expdir / f"POST_mask_{args.masktype}_1m_{args.year}_CHL_TOT_means{suffix}.png"
             save_figure(fig, output)
         finally:
