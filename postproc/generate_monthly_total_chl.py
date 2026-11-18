@@ -87,7 +87,7 @@ def generate_file(input_path, output_path):
                                  "units": "mgChl/m3",
                                  "missing_value": total.getncattr("_FillValue")})
                 for index in range(len(source.dimensions["time_counter"])):
-                    total[index, :, :, :] = (nano[index, :, :, :] + diatom[index, :, :, :]) * 1000
+                    total[index, :, :, :] = (nano[index, :, :, :] + diatom[index, :, :, :])
             os.replace(temp_path, output_path)
         finally:
             temp_path.unlink(missing_ok=True)
