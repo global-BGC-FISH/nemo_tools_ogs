@@ -30,10 +30,7 @@ def parse_year(value):
 
 
 def collect_files(expdir, masktype, year):
-    pattern = re.compile(
-        rf"POST_mask_{masktype}_(?P<year>[0-9]{{4}})0101_"
-        r"(?P=year)1231_monthly_CHL_TOT_means\.csv"
-    )
+    pattern = re.compile(rf"POST_mask_{masktype}_1m_(?P<year>[0-9]{{4}})_CHL_TOT_means\.csv")
     files = []
     for path in sorted(expdir.iterdir()):
         match = pattern.fullmatch(path.name)
@@ -142,7 +139,7 @@ def main(argv=None):
         fig = make_figure(years, data, args.masktype, dispose)
         try:
             suffix = f"_{dispose}" if args.year == "all" else ""
-            output = expdir / f"POST_mask_{args.masktype}_{args.year}_monthly_CHL_TOT_means{suffix}.png"
+            output = expdir / f"POST_mask_{args.masktype}_1m_{args.year}_CHL_TOT_means{suffix}.png"
             save_figure(fig, output)
         finally:
             plt.close(fig)

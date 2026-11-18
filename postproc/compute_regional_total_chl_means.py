@@ -13,7 +13,7 @@ import pandas as pd
 from netCDF4 import Dataset
 
 
-INPUT_NAME = re.compile(r"POST_1m_(?P<year>[0-9]{4})0101_(?P=year)1231_CHL_TOT\.nc")
+INPUT_NAME = re.compile(r"POST_1m_(?P<year>[0-9]{4})_CHL_TOT\.nc")
 CHL_DIMS = ("time_counter", "deptht", "y", "x")
 MASK_NAMES = {"mean": "MeanMaskScaled", "core": "CoreMaskScaled"}
 
@@ -100,7 +100,7 @@ def main(argv=None):
             raise ValueError(f"No matching CHL_TOT files with the mask grid size in {expdir}")
         for path in files:
             year = INPUT_NAME.fullmatch(path.name).group("year")
-            output = expdir / f"POST_mask_{args.masktype}_{year}0101_{year}1231_monthly_CHL_TOT_means.csv"
+            output = expdir / f"POST_mask_{args.masktype}_1m_{year}_CHL_TOT_means.csv"
             save_means(output, compute_means(path, mask))
             print(f"Saved {output}")
     except (OSError, ValueError, RuntimeError) as exc:

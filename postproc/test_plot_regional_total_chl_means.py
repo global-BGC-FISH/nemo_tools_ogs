@@ -15,7 +15,7 @@ SCRIPT = Path(__file__).with_name("plot_regional_total_chl_means.py")
 
 
 def create_csv(expdir, year, masktype="mean"):
-    path = expdir / f"POST_mask_{masktype}_{year}0101_{year}1231_monthly_CHL_TOT_means.csv"
+    path = expdir / f"POST_mask_{masktype}_1m_{year}_CHL_TOT_means.csv"
     with path.open("w", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(range(1, 13))
@@ -40,7 +40,9 @@ class PlotRegionalTotalChlMeansTests(unittest.TestCase):
             create_csv(expdir, "0010")
             create_csv(expdir, "0002")
             create_csv(expdir, "0009", "core")
-            (expdir / "POST_mask_mean_00010101_00021231_monthly_CHL_TOT_means.csv").touch()
+            (expdir / "POST_mask_mean_00010101_00011231_monthly_CHL_TOT_means.csv").touch()
+            (expdir / "POST_mask_mean_1m_002_CHL_TOT_means.csv").touch()
+            (expdir / "POST_mask_mean_1m_0003_CHL_TOT_means.csv.bak").touch()
             files = plotter.collect_files(expdir, "mean", "all")
             self.assertEqual([year for year, _ in files], ["0002", "0010"])
             data = [plotter.read_means(path) for _, path in files]
@@ -65,9 +67,9 @@ class PlotRegionalTotalChlMeansTests(unittest.TestCase):
                                  ["0002", "0010"])
             finally:
                 plt.close(figure)
-            result = self.run_script(expdir, "all")
+            result = self.run_script(expdir, "all", "--dispose", "overlap")
             self.assertEqual(result.returncode, 0, result.stderr)
-            output = expdir / "POST_mask_mean_all_monthly_CHL_TOT_means.png"
+            output = expdir / "POST_mask_mean_all_monthly_CHL_TOT_means_overlap.png"
             self.assertTrue(output.is_file())
             self.assertGreater(plt.imread(output).size, 0)
 

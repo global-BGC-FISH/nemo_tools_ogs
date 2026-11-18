@@ -29,12 +29,12 @@ python postproc/compute_regional_total_chl_means.py --expdir /absolute/path/EXP0
 
 `--masktype` is `mean` (the default) or `core`. The mask file must contain both
 `MeanMaskScaled` and `CoreMaskScaled`. The script processes
-`POST_1m_YYYY0101_YYYY1231_CHL_TOT.nc` files with `CHL_TOT` and matching y/x
+`POST_1m_YYYY_CHL_TOT.nc` files with `CHL_TOT` and matching y/x
 sizes. It reports and skips files missing the variable or with mismatched
 sizes; if none qualify, it fails. Each selected file must contain exactly 12
 time records and at least one depth.
 
-The output `POST_mask_MASKTYPE_YYYY0101_YYYY1231_monthly_CHL_TOT_means.csv`
+The output `POST_mask_MASKTYPE_1m_YYYY_CHL_TOT_means.csv`
 is written in the experiment directory, replacing an existing file. Its 17
 rows correspond in order to regions 1 through 17, and its 12 columns, headed
 1 through 12, correspond to the months. Means are unweighted across valid
@@ -52,7 +52,7 @@ python postproc/plot_regional_total_chl_means.py --expdir /absolute/path/EXP00 -
 
 `--masktype` defaults to `mean` and also accepts `core`. `--year` is `all`
 or a 1- to 4-digit year (padded with zeros). The script reads matching
-regional-means CSV files and writes
+`POST_mask_MASKTYPE_1m_YYYY_CHL_TOT_means.csv` files and writes
 `POST_mask_MASKTYPE_YEAR_monthly_CHL_TOT_means.png` in the experiment
 directory, replacing an existing image. `all` overlays the years using
 progressively darker red for later years by default. With `--year all`,

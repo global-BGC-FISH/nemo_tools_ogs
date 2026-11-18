@@ -114,7 +114,7 @@ def main(argv=None):
             raise ValueError(f"No matching files with NCHL and DCHL in {expdir}")
         for input_path in files:
             year = INPUT_NAME.fullmatch(input_path.name).group(1)
-            output_path = expdir / f"{args.prefixout}_1m_{year}0101_{year}1231_CHL_TOT.nc"
+            output_path = expdir / f"{args.prefixout}_1m_{year}_CHL_TOT.nc"
             generate_file(input_path, output_path)
             print(f"Saved {output_path}")
     except (OSError, ValueError, RuntimeError) as exc:

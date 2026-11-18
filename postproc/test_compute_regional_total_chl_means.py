@@ -63,13 +63,13 @@ class RegionalChlorophyllMeansTests(unittest.TestCase):
             expdir.mkdir()
             mask = Path(tmp) / "mask.nc"
             create_mask(mask)
-            for year in (2001, 2002):
-                create_chl(expdir / f"POST_1m_{year}0101_{year}1231_CHL_TOT.nc")
+            for year in ("0003", "2002"):
+                create_chl(expdir / f"POST_1m_{year}_CHL_TOT.nc")
             for args, masktype in (((), "mean"), (("--masktype", "core"), "core")):
                 result = self.run_script(expdir, mask, *args)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                for year in (2001, 2002):
-                    output = expdir / f"POST_mask_{masktype}_{year}0101_{year}1231_monthly_CHL_TOT_means.csv"
+                for year in ("0003", "2002"):
+                    output = expdir / f"POST_mask_{masktype}_1m_{year}_CHL_TOT_means.csv"
                     rows = read_csv(output)
                     self.assertEqual(len(rows), 18)
                     self.assertEqual(rows[0], [str(month) for month in range(1, 13)])
@@ -89,15 +89,18 @@ class RegionalChlorophyllMeansTests(unittest.TestCase):
                         self.assertEqual(float(rows[2][0]), 7.5)
                         self.assertEqual(float(rows[2][11]), 18.5)
 
-    def test_ineligible_files_are_skipped_and_bad_dates_are_ignored(self):
+    def test_ineligible_files_are_skipped_and_bad_filenames_are_ignored(self):
         with tempfile.TemporaryDirectory() as tmp:
             expdir = Path(tmp)
             mask = expdir / "mask.nc"
             create_mask(mask)
-            create_chl(expdir / "POST_1m_20010101_20011231_CHL_TOT.nc")
-            create_chl(expdir / "POST_1m_20020101_20021231_CHL_TOT.nc", missing=True)
-            create_chl(expdir / "POST_1m_20030101_20031231_CHL_TOT.nc", nx=3)
-            create_chl(expdir / "POST_1m_20040101_20051231_CHL_TOT.nc")
+            create_chl(expdir / "POST_1m_2001_CHL_TOT.nc")
+            create_chl(expdir / "POST_1m_2002_CHL_TOT.nc", missing=True)
+            create_chl(expdir / "POST_1m_2003_CHL_TOT.nc", nx=3)
+            create_chl(expdir / "POST_1m_20040101_20041231_CHL_TOT.nc")
+            create_chl(expdir / "POST_1m_123_CHL_TOT.nc")
+            create_chl(expdir / "POST_1m_20ab_CHL_TOT.nc")
+            create_chl(expdir / "POST_1m_2004_CHL_TOT.nc.bak")
             result = self.run_script(expdir, mask)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("missing CHL_TOT", result.stderr)
@@ -123,8 +126,8 @@ class RegionalChlorophyllMeansTests(unittest.TestCase):
             expdir = Path(tmp)
             mask = expdir / "mask.nc"
             create_mask(mask)
-            input_path = expdir / "POST_1m_20010101_20011231_CHL_TOT.nc"
-            output = expdir / "POST_mask_mean_20010101_20011231_monthly_CHL_TOT_means.csv"
+            input_path = expdir / "POST_1m_2001_CHL_TOT.nc"
+            output = expdir / "POST_mask_mean_1m_2001_CHL_TOT_means.csv"
             output.write_text("existing output")
             for options, message in (({"months": 11}, "12 months"),
                                      ({"months": 13}, "12 months"),
