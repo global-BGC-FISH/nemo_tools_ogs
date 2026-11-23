@@ -9,6 +9,14 @@ FILL_VALUE = np.int32(-2147483648)
 
 
 def nearest_axis(source, target, longitude=False):
+    """Find the indices of the nearest points in the source array for each point in the target array.
+    Parameters:
+        source (numpy.ndarray): The source array of coordinates.
+        target (numpy.ndarray): The target array of coordinates.
+        longitude (bool): If True, treat the coordinates as longitudes and wrap around at 360 degrees.
+    Returns:
+        numpy.ndarray: The indices of the nearest points in the source array for each point in the target array."""
+    # Use a chunked approach to avoid excessive memory usage for large arrays.
     result = np.empty(target.size, dtype=np.intp)
     for start in range(0, target.size, 1024):
         delta = np.abs(target[start:start + 1024, None] - source[None, :])
@@ -19,6 +27,16 @@ def nearest_axis(source, target, longitude=False):
 
 
 def scale_mask(source_lon, source_lat, source_mask, target_lon, target_lat, target_wet):
+    """Scale a mask from a source mesh to a target mesh using nearest neighbor mapping.
+    Parameters:
+        source_lon (numpy.ndarray): The longitude coordinates of the source mesh.
+        source_lat (numpy.ndarray): The latitude coordinates of the source mesh.
+        source_mask (numpy.ndarray): The mask values of the source mesh.
+        target_lon (numpy.ndarray): The longitude coordinates of the target mesh.
+        target_lat (numpy.ndarray): The latitude coordinates of the target mesh.
+        target_wet (numpy.ndarray): A boolean array indicating which points in the target mesh are wet.
+    Returns:
+        numpy.ndarray: The scaled mask values for the target mesh."""
     if source_mask.shape != source_lon.shape:
         raise ValueError("original mask shape does not match its coordinates")
     result = np.full(target_lon.shape, FILL_VALUE, dtype=np.int32)
@@ -31,6 +49,8 @@ def scale_mask(source_lon, source_lat, source_mask, target_lon, target_lat, targ
     if (np.all(source_valid)
             and np.array_equal(source_lon, np.broadcast_to(source_lon[0:1, :], source_lon.shape))
             and np.array_equal(source_lat, np.broadcast_to(source_lat[:, 0:1], source_lat.shape))):
+        # The source mesh is a regular grid, so we can use a more efficient nearest neighbor search.
+        # Find the indices of the nearest points in the source grid.
         i = nearest_axis(source_lon[0], x, longitude=True)
         j = nearest_axis(source_lat[:, 0], y)
         result[target_valid] = source_mask[j, i]
@@ -40,6 +60,7 @@ def scale_mask(source_lon, source_lat, source_mask, target_lon, target_lat, targ
         values = source_mask[source_valid]
         matched = np.empty(x.size, dtype=np.int32)
         chunk_size = max(1, min(256, 1000000 // lon.size))
+        # Use a chunked approach to avoid excessive memory usage for large arrays.
         for start in range(0, x.size, chunk_size):
             dx = np.abs((x[start:start + chunk_size, None] - lon + 180.0) % 360.0 - 180.0)
             dy = y[start:start + chunk_size, None] - lat
