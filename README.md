@@ -13,7 +13,7 @@ To install NEMO and the suite of packages necessary to run and compile it on Leo
     (the script will also set up the environment for OASIS3-MCT, XIOS and NEMO): 
     module load anaconda3/2023.09-0
 4. choose an installation directory and use the full path to launch the script install_nemo_g100.py
-   python3 installation/install_nemo_g100.py --root-dir <COMPLETE-PATH>
+   python3 installation/install_nemo_g100.py --root-dir <ROOT_DIR>
 
 ### Leonardo
 
@@ -23,11 +23,52 @@ To install NEMO and the suite of packages necessary to run and compile it on Leo
     (the script will also set up the environment for OASIS3-MCT, XIOS and NEMO):
     module load python/3.11.7
 4. choose an installation directory and use the full path to launch the script install_nemo_leonardo.py
-   python3 installation/install_nemo_leonardo.py --root-dir <COMPLETE-PATH>
+   python3 installation/install_nemo_leonardo.py --root-dir <ROOT_DIR>
 
 This installer configures the OASIS3-MCT, XIOS3 and NEMO v5.0 build environment for the CINECA Leonardo cluster, creates the `nemo_env.sh` and `nemo_env_no_oasis.sh` files and sets up the NEMO architecture files required for the ORCA2_ICE_PISCES configuration.
 
-## Generate monthly total chlorophyll
+The installer prepares the architecture files needed to start the compilation of NEMO for one of these configurations:
+- ORCA2_ICE_PISCES
+- X3_ORCA2_ICE_PISCES
+
+These files are saved in the <ROOT_DIR>/nemo/arch directory with extensions .env for modules and environment variables and .fcm for compilation flags and compiler paths.
+arch-auto.env
+arch-auto.fcm
+arch-auto_no_oasis.env
+arch-auto_no_oasis.fcm
+
+To compile NEMO:
+- the "-m" flag selects the architecture
+- the "-r" flag selects the configuration
+- the "-n" flag selects the experiment directory
+
+Examples:
+with one of the two configurations selected by the "-r" flag, launch the following command from the <ROOT_DIR>/nemo directory.
+./makenemo -m auto_no_oasis -r ORCA2_ICE_PISCES -n <EXPERIMENT_DIR>
+./makenemo -m auto_no_oasis -r X3_ORCA2_ICE_PISCES -n <EXPERIMENT_DIR>
+
+Select the "auto" architecture if and only if the <ROOT_DIR>/nemo/cfgs/<CONFIG>/cpp_<CONFIG>.fcm does not show the "key_oasis" key.
+
+## Initialization
+
+The initialization/initialize_ORCA2_I_P.py script initializes one of the two allowed configurations:
+<CONFIG>  {ORCA2_ICE_PISCES, X3_ORCA2_ICE_PISCES}
+<CLUSTER> {leonardo, g100}
+It does the following operations:
+- checks the existence of the <ROOT_DIR>/nemo/cfgs/<CONFIG>/EXP00  directory
+- downloads and extract the ORCA2_ICE_v5.0.0 and ORCA2_INPUTS_PISCES_v5.0.0 archives (if they are not already present in the shared_sette_inputs directory)
+- creates links to the archive files in the "experiment directory"
+- updates several XML files to initialize XIOS
+- updates several namelist files
+
+Usage
+python3 initialization/initialize_ORCA2_I_P.py --nemo-repo <ROOT_DIR>/nemo --configuration <CONFIG> --cluster <CLUSTER>
+
+## Restart management
+
+## Post-processing data
+
+### Generate monthly total chlorophyll
 
 `postproc/generate_monthly_total_chl.py` requires Python and netCDF4:
 
@@ -44,7 +85,7 @@ if no eligible inputs are found, the command fails. `CHL_TOT` is the
 element-wise sum multiplied by 1000, in mgChl/m3. Missing values in either
 input remain missing in the output.
 
-## Compute regional monthly total chlorophyll means
+### Compute regional monthly total chlorophyll means
 
 `postproc/compute_regional_total_chl_means.py` requires Python, NumPy, pandas
 and netCDF4:
@@ -67,7 +108,7 @@ rows correspond in order to regions 1 through 17, and its 12 columns, headed
 surface pixels (`deptht` index 0). Masked and non-finite chlorophyll values
 are excluded; a region/month without valid pixels is blank.
 
-## Plot regional monthly total chlorophyll means
+### Plot regional monthly total chlorophyll means
 
 `postproc/plot_regional_total_chl_means.py` requires Python, NumPy and
 Matplotlib:
@@ -103,7 +144,7 @@ through `17` and 12 monthly data rows. The option is ignored with a warning
 in concatenate mode. Output names include `_satcmp` and/or `_bfmcmp` when
 the corresponding comparisons are plotted.
 
-## Plot original and scaled biome masks
+### Plot original and scaled biome masks
 
 `postproc/plot_masks.py` requires Python, NumPy, Matplotlib and netCDF4:
 
@@ -119,7 +160,7 @@ left and the scaled grid on the right, shown by grid index with a shared
 discrete palette for regions 1–17. Missing and out-of-range values are blank;
 out-of-range values generate a warning.
 
-## Rescale a biome mask
+### Rescale a biome mask
 
 `postproc/scale_mesh_mask.py` transfers the 17 biome categories from an
 original NetCDF map onto a reference grid. It requires Python, NumPy and
