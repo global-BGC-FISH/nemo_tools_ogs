@@ -1,6 +1,32 @@
 # nemo_tools_ogs
 This repository contains tools to install NEMO Ocean Engine v5.0.1 on Leonardo and G100 CINECA Clusters, to download compressed archives containing NetCDF files of initial conditions for ORCA2_ICE_PISCES configuration and set the namelist files properly, to set the namelist files for restarting the ORCA2_ICE_PISCES configuration
 
+## Installation 
+
+To install NEMO and the suite of packages necessary to run and compile it on Leonardo and G100 CINECA Clusters, follow the steps below
+
+### G100
+
+1. deactivate the conda or miniconda or micromamba python environments, if previously activated
+2. unload all modules with module purge
+3. load the Leonardo-specific modules required by the installer
+    (the script will also set up the environment for OASIS3-MCT, XIOS and NEMO): 
+    module load anaconda3/2023.09-0
+4. choose an installation directory and use the full path to launch the script install_nemo_g100.py
+   python3 installation/install_nemo_g100.py --root-dir <COMPLETE-PATH>
+
+### Leonardo
+
+1. deactivate the conda or miniconda or micromamba python environments, if previously activated
+2. unload all modules with module purge
+3. load the Leonardo-specific modules required by the installer
+    (the script will also set up the environment for OASIS3-MCT, XIOS and NEMO):
+    module load python/3.11.7
+4. choose an installation directory and use the full path to launch the script install_nemo_leonardo.py
+   python3 installation/install_nemo_leonardo.py --root-dir <COMPLETE-PATH>
+
+This installer configures the OASIS3-MCT, XIOS3 and NEMO v5.0 build environment for the CINECA Leonardo cluster, creates the `nemo_env.sh` and `nemo_env_no_oasis.sh` files and sets up the NEMO architecture files required for the ORCA2_ICE_PISCES configuration.
+
 ## Generate monthly total chlorophyll
 
 `postproc/generate_monthly_total_chl.py` requires Python and netCDF4:
