@@ -37,17 +37,25 @@ arch-auto.fcm
 arch-auto_no_oasis.env
 arch-auto_no_oasis.fcm
 
-To compile NEMO:
+To compile NEMO with one of the two configurations selected by the "-r" flag, launch the following command from the <ROOT_DIR>/nemo directory.
+
+./makenemo -m <arch> -r <CONFIG> -n <EXPERIMENT_DIR>
+
 - the "-m" flag selects the architecture
+<arch> {auto, auto_no_oasis}
 - the "-r" flag selects the configuration
+<CONFIG> {ORCA2_ICE_PISCES, X3_ORCA2_ICE_PISCES}
 - the "-n" flag selects the experiment directory
 
-Examples:
-with one of the two configurations selected by the "-r" flag, launch the following command from the <ROOT_DIR>/nemo directory.
-./makenemo -m auto_no_oasis -r ORCA2_ICE_PISCES -n <EXPERIMENT_DIR>
-./makenemo -m auto_no_oasis -r X3_ORCA2_ICE_PISCES -n <EXPERIMENT_DIR>
-
 Select the "auto" architecture if and only if the <ROOT_DIR>/nemo/cfgs/<CONFIG>/cpp_<CONFIG>.fcm does not show the "key_oasis" key.
+
+Examples
+
+It will create a directory <ROOT_DIR>/nemo/ORCA2_ICE_PISCES/EXP00
+ ./makenemo -r ORCA2_ICE_PISCES -m auto_no_oasis
+
+ It will create a directory <ROOT_DIR>/nemo/cfgs/MY_OIP_2/EXP00
+ ./makenemo -r ORCA2_ICE_PISCES -m auto_no_oasis -n MY_OIP_2
 
 ## Initialization
 
