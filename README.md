@@ -3,14 +3,20 @@ This repository contains tools to install NEMO Ocean Engine v5.0.1 on Leonardo a
 
 ## Installation 
 
-To install NEMO and the suite of packages necessary to run and compile it on Leonardo and G100 CINECA Clusters, follow the steps below
+To install NEMO and the suite of packages necessary to run and compile it on Leonardo and G100 CINECA Clusters, follow the steps below.
+
+The scripts in the installation directory do the following operations:
+1. download and compile the OASIS3-MCT and XIOS3 packages
+2. download the NEMO package
+3. prepare the shell scripts (.env files) to load the modules needed for NEMO compilation
+4. prepare the script containing paths and compilation flags (.fcm files) used during the NEMO compilation
 
 ### G100
 
 1. deactivate the conda or miniconda or micromamba python environments, if previously activated
 2. unload all modules with module purge
 3. load the Leonardo-specific modules required by the installer
-    (the script will also set up the environment for OASIS3-MCT, XIOS and NEMO): 
+    (the script will also set up the environment for OASIS3-MCT, XIOS3 and NEMO): 
     module load anaconda3/2023.09-0
 4. choose an installation directory and use the full path to launch the script install_nemo_g100.py
    python3 installation/install_nemo_g100.py --root-dir <ROOT_DIR>
@@ -20,7 +26,7 @@ To install NEMO and the suite of packages necessary to run and compile it on Leo
 1. deactivate the conda or miniconda or micromamba python environments, if previously activated
 2. unload all modules with module purge
 3. load the Leonardo-specific modules required by the installer
-    (the script will also set up the environment for OASIS3-MCT, XIOS and NEMO):
+    (the script will also set up the environment for OASIS3-MCT, XIOS3 and NEMO):
     module load python/3.11.7
 4. choose an installation directory and use the full path to launch the script install_nemo_leonardo.py
    python3 installation/install_nemo_leonardo.py --root-dir <ROOT_DIR>
