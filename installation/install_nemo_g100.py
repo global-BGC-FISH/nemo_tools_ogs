@@ -373,30 +373,14 @@ def main():
     with open(build_arch_auto_path, "w") as f:
         f.write(arch_script_content_mod)
 
-    # Creazione build_arch-auto_no_oasis.sh
-    build_arch_auto_no_oasis_path = os.path.join(nemo_arch_dir, "build_arch-auto_no_oasis.sh")
-    shutil.copy(build_arch_auto_path, build_arch_auto_no_oasis_path)
-
-    with open(build_arch_auto_no_oasis_path, "r") as f:
-        no_oasis_content = f.read()
-
-    no_oasis_content_mod = re.sub(
-        r'^(archname\s*=).*$',
-        r'\1arch-auto_no_oasis.fcm',
-        no_oasis_content,
-        flags=re.MULTILINE
-    )
-    with open(build_arch_auto_no_oasis_path, "w") as f:
-        f.write(no_oasis_content_mod)
-
     os.chmod(build_arch_auto_path, 0o755)
-    os.chmod(build_arch_auto_no_oasis_path, 0o755)
 
     # Esecuzione build_arch-auto.sh (con OASIS e con i 3 flag specifici per G100)
     cmd_arch_oasis = (
         f"source {os.path.join(root_dir, 'nemo_env.sh')} && "
         f"source {os.path.join(psyclone_env_dir, 'bin', 'activate')} && "
         f"./build_arch-auto.sh "
+        f"--archname arch-auto.fcm "
         f"--NETCDF_C_prefix {netcdf_prefix} "
         f"--NETCDF_F_prefix {netcdff_prefix} "
         f"--HDF5_prefix {hdf5_prefix} "
@@ -412,7 +396,8 @@ def main():
     cmd_arch_no_oasis = (
         f"source {os.path.join(root_dir, 'nemo_env_no_oasis.sh')} && "
         f"source {os.path.join(psyclone_env_dir, 'bin', 'activate')} && "
-        f"./build_arch-auto_no_oasis.sh "
+        f"./build_arch-auto.sh "
+        f"--archname arch-auto_no_oasis.fcm "
         f"--NETCDF_C_prefix {netcdf_prefix} "
         f"--NETCDF_F_prefix {netcdff_prefix} "
         f"--HDF5_prefix {hdf5_prefix} "
