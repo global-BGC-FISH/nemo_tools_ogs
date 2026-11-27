@@ -50,3 +50,14 @@ To select a named experiment directory:
 ```bash
 ./makenemo -r ORCA2_ICE_PISCES -m auto_no_oasis -n MY_OIP_2
 ```
+
+The `-n` flag will use the argument to create a new configuration directory; for example, in this case it will create:
+
+```
+cfgs/MY_OIP_2
+cfgs/MY_OIP_2/cpp_MY_OIP_2.fcm
+cfgs/MY_OIP_2/BLD
+cfgs/MY_OIP_2/EXP00
+cfgs/MY_OIP_2/MY_SRC
+cfgs/MY_OIP_2/WORK
+```
