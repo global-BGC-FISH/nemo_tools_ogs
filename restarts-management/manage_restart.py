@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
 """Run NEMO ORCA2_ICE_PISCES or X3_ORCA2_ICE_PISCES in a chain of Slurm jobs.
 
-Intended to be run inside a `screen` session. For each of the N iterations (default 10):
+Intended to be run inside a Slurm job that uses one node and one processor
+(`--nodes=1`, `--ntasks=1`, `--cpus-per-task=1`, `--threads-per-core=1`).
+
+See `template_submit_manage_restart.slurm` for a job-script template.
+
+For each of the N iterations (default 10):
 1. submit the Slurm script (located in the experiment directory) with sbatch;
-2. poll the job state every 10 minutes;
+2. poll the job state at the configured interval (default 300 seconds);
 3. if the job FAILED (any final state other than COMPLETED) exit the loop with an error;
 4. if it COMPLETED, run restart_nemo.py to prepare the next continuation.
 
-Example:
-    screen -S x3oip
-    python3 manage_restart.py --slurm-file submit_nemo_dtc.slurm \
-        --architecture auto_no_oasis \
-        --nemo-repo /leonardo_work/OGS23_PRACE_IT_1/NEMO_ROOT/nemo \
-        --experiment /leonardo_work/OGS23_PRACE_IT_1/NEMO_ROOT/nemo/cfgs/X3_ORCA2_ICE_PISCES/EXP00
-
-    screen -S oip
-    python3 manage_restart.py --slurm-file submit_nemo.slurm \
-        --architecture auto_no_oasis \
-        --nemo-repo /leonardo_work/OGS23_PRACE_IT_1/NEMO_ROOT/nemo \
-        --experiment /leonardo_work/OGS23_PRACE_IT_1/NEMO_ROOT/nemo/cfgs/ORCA2_ICE_PISCES/EXP00
+Arguments:
+    --slurm-file (mandatory): Slurm script name located inside the experiment directory.
+    --architecture (mandatory): NEMO architecture, typically `auto` or `auto_no_oasis`.
+    --nemo-repo (mandatory): Path to the NEMO repository directory.
+    --experiment (mandatory): Path to the experiment directory.
+    --iterations (optional, default 10): Number of submit/wait/restart cycles.
+    --poll-seconds (optional, default 300): Seconds between job-state checks.
 """
 
 import argparse
