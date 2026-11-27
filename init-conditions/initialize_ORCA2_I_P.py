@@ -2,7 +2,7 @@
 """Prepare ORCA2 physical and PISCES initial-condition inputs for NEMO.
 <NEMO_ROOT> directory must contain all the repositories
 <NEMO_ROOT>/shared_sette_inputs is the directory of the shared input files
-<NEMO_ROOT>/cfgs/<CONFIGURATION>/EXP00 is the experiment directory to be prepared
+<NEMO_ROOT>/cfgs/<CONFIGURATION>/<EXPDIRNAME> is the experiment directory to be prepared
 This script does the following steps:
 1. Check that the experiment directory is valid and the SHARED directory contains the expected files
    (xml and namelist files of XIOS and NEMO input parameters).
@@ -89,6 +89,27 @@ MOVED_PHYSICAL_FILES = (
 
 class InitializationError(Exception):
     """Raised when the initial-condition setup cannot be completed safely."""
+
+
+def _validate_expdirname(expdirname):
+    if (
+        not isinstance(expdirname, str)
+        or not expdirname
+        or expdirname in {".", ".."}
+        or "/" in expdirname
+        or "\\" in expdirname
+    ):
+        raise InitializationError(
+            "Il nome della directory esperimento deve essere un singolo nome senza separatori."
+        )
+    return expdirname
+
+
+def _parse_expdirname(value):
+    try:
+        return _validate_expdirname(value)
+    except InitializationError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
 
 
 def _read_text(path):
@@ -938,7 +959,7 @@ def _write_executable(path, content):
     return True
 
 
-def prepare_run_settings_launcher(configuration, nemo_repo, cluster):
+def prepare_run_settings_launcher(configuration, nemo_repo, cluster, expdirname="EXP00"):
     """Prepare XIOS XML settings, the server link, and a cluster launcher."""
     if configuration not in SUPPORTED_CONFIGURATIONS:
         raise InitializationError("Configurazione non supportata: {}".format(configuration))
@@ -948,10 +969,11 @@ def prepare_run_settings_launcher(configuration, nemo_repo, cluster):
                 cluster, ", ".join(sorted(SUPPORTED_CLUSTERS))
             )
         )
+    expdirname = _validate_expdirname(expdirname)
     repo = Path(nemo_repo).expanduser().resolve()
     if not repo.is_dir():
         raise InitializationError("Repository NEMO non trovato: {}".format(repo))
-    experiment = repo / "cfgs" / configuration / "EXP00"
+    experiment = repo / "cfgs" / configuration / expdirname
     if not experiment.is_dir() or experiment.is_symlink():
         raise InitializationError("Directory esperimento non trovata o non sicura: {}".format(experiment))
 
@@ -1048,7 +1070,7 @@ def _build_namelist_updates(experiment):
     return contents
 
 
-def _validate_experiment(repo, configuration):
+def _validate_experiment(repo, configuration, expdirname="EXP00"):
     """Check that the configuration is supported by the script;
     check that the experiment directory an its two parent directories are not symlinks;
     check that the SHARED directory is not a symlink;
@@ -1060,7 +1082,8 @@ def _validate_experiment(repo, configuration):
                 configuration, ", ".join(sorted(SUPPORTED_CONFIGURATIONS))
             )
         )
-    experiment = repo / "cfgs" / configuration / "EXP00"
+    expdirname = _validate_expdirname(expdirname)
+    experiment = repo / "cfgs" / configuration / expdirname
     shared = repo / "cfgs" / "SHARED"
     for path in (repo / "cfgs", repo / "cfgs" / configuration, experiment):
         if path.is_symlink():
@@ -1085,7 +1108,7 @@ def _validate_experiment(repo, configuration):
     return experiment, shared
 
 
-def prepare_initial_conditions(configuration, nemo_repo, downloader=None):
+def prepare_initial_conditions(configuration, nemo_repo, downloader=None, expdirname="EXP00"):
     """Download, extract, link, and configure one supported NEMO experiment."""
     if configuration not in SUPPORTED_CONFIGURATIONS:
         raise InitializationError(
@@ -1093,10 +1116,11 @@ def prepare_initial_conditions(configuration, nemo_repo, downloader=None):
                 configuration, ", ".join(sorted(SUPPORTED_CONFIGURATIONS))
             )
         )
+    expdirname = _validate_expdirname(expdirname)
     repo = Path(nemo_repo).expanduser().resolve()
     if not repo.is_dir():
         raise InitializationError("Repository NEMO non trovato: {}".format(repo))
-    experiment, shared = _validate_experiment(repo, configuration)
+    experiment, shared = _validate_experiment(repo, configuration, expdirname)
     shared_inputs, roots, downloaded, extracted = _ensure_archives(repo, downloader)
 
     links_created = _create_input_links(experiment, roots)
@@ -1133,11 +1157,19 @@ def main(argv=None):
     parser.add_argument("--nemo-repo", required=True, help="Percorso del repository NEMO")
     parser.add_argument("--configuration", required=True, choices=sorted(SUPPORTED_CONFIGURATIONS))
     parser.add_argument("--cluster", required=True, choices=sorted(SUPPORTED_CLUSTERS))
+    parser.add_argument(
+        "--expdirname",
+        type=_parse_expdirname,
+        default="EXP00",
+        help="Nome della directory esperimento (default: EXP00)",
+    )
     args = parser.parse_args(argv)
     try:
-        result = prepare_initial_conditions(args.configuration, args.nemo_repo)
+        result = prepare_initial_conditions(
+            args.configuration, args.nemo_repo, expdirname=args.expdirname
+        )
         launcher_result = prepare_run_settings_launcher(
-            args.configuration, args.nemo_repo, args.cluster
+            args.configuration, args.nemo_repo, args.cluster, args.expdirname
         )
     except InitializationError as error:
         print("[ERRORE] {}".format(error), file=sys.stderr)

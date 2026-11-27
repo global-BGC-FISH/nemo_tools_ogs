@@ -30,9 +30,9 @@ class InitializeOrcaTests(unittest.TestCase):
                 archive.add(source, arcname=name)
                 source.unlink()
 
-    def _make_experiment(self, root, configuration):
+    def _make_experiment(self, root, configuration, expdirname="EXP00"):
         shared = root / "cfgs" / "SHARED"
-        experiment = root / "cfgs" / configuration / "EXP00"
+        experiment = root / "cfgs" / configuration / expdirname
         shared.mkdir(parents=True)
         experiment.mkdir(parents=True)
 
@@ -194,6 +194,42 @@ class InitializeOrcaTests(unittest.TestCase):
                 self.assertEqual(second["domain_replacements"], 0)
                 self.assertEqual(second["axis_replacements"], 0)
                 self.assertEqual(second["links_created"], 0)
+
+    def test_custom_expdirname_is_used_for_initialization_and_run_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "nemo"
+            root.mkdir()
+            _, experiment, _, _ = self._make_experiment(
+                root, "ORCA2_ICE_PISCES", "EXP01"
+            )
+            result = initialize.prepare_initial_conditions(
+                "ORCA2_ICE_PISCES",
+                root,
+                downloader=self._fake_download([]),
+                expdirname="EXP01",
+            )
+            self.assertEqual(result["experiment"], experiment)
+
+            executable = base / "xios_no_oasis" / "bin" / "xios_server.exe"
+            executable.parent.mkdir(parents=True)
+            executable.write_text("xios", encoding="ascii")
+            with patch.object(
+                initialize, "_update_iodef_filedef_oce_xml", return_value=({}, {})
+            ):
+                launcher_result = initialize.prepare_run_settings_launcher(
+                    "ORCA2_ICE_PISCES", root, "leonardo", "EXP01"
+                )
+
+            self.assertEqual(launcher_result["experiment"], experiment)
+            self.assertEqual(launcher_result["launcher"].parent, experiment)
+
+    def test_expdirname_rejects_paths(self):
+        for value in ("", ".", "..", "EXP/01", "EXP\\01"):
+            with self.subTest(value=value), self.assertRaises(
+                initialize.InitializationError
+            ):
+                initialize._validate_expdirname(value)
 
     def test_fortran_comment_parser_ignores_quoted_exclamation_marks(self):
         code, comment = initialize._split_fortran_comment(
