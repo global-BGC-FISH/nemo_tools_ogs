@@ -11,6 +11,8 @@ Use the initialization script to prepare initial-condition inputs and run settin
 
 ## Restart management
 
+Use the restart-management scripts and templates to run NEMO once, automatically submit multiple consecutive runs, or manually prepare a continuation after a completed run. See the [restart-management guide](restarts-management/README.md) for setup instructions and examples.
+
 ## Post-processing data
 
 ### Generate monthly total chlorophyll
