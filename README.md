@@ -7,18 +7,7 @@ Use the installation scripts to download and build OASIS3-MCT, XIOS3, and NEMO v
 
 ## Initialization
 
-The initialization/initialize_ORCA2_I_P.py script initializes one of the two allowed configurations:
-<CONFIG>  {ORCA2_ICE_PISCES, X3_ORCA2_ICE_PISCES}
-<CLUSTER> {leonardo, g100}
-It does the following operations:
-- checks the existence of the <ROOT_DIR>/nemo/cfgs/<CONFIG>/EXP00  directory
-- downloads and extract the ORCA2_ICE_v5.0.0 and ORCA2_INPUTS_PISCES_v5.0.0 archives (if they are not already present in the shared_sette_inputs directory)
-- creates links to the archive files in the "experiment directory"
-- updates several XML files to initialize XIOS
-- updates several namelist files
-
-Usage
-python3 initialization/initialize_ORCA2_I_P.py --nemo-repo <ROOT_DIR>/nemo --configuration <CONFIG> --cluster <CLUSTER>
+Use the initialization script to prepare initial-condition inputs and run settings for a selected NEMO configuration on Leonardo or G100. See the [initialization guide](init-conditions/README.md) for prerequisites and shell commands.
 
 ## Restart management
 
