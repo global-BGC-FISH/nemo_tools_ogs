@@ -342,9 +342,95 @@ def main():
         print(f"Il file {nemo_env_no_oasis_path} è già esistente.")
 
     # ---------------------------------------------------------------------------
-    # 5. Clone NEMO v5.0 e setup PSyclone
+    # 5. Clone dei repository FABM e FABM-PISCES
     # ---------------------------------------------------------------------------
-    print("\n--- 5. Setup NEMO v5.0 e PSyclone ---")
+    print("\n--- 5. Clone dei repository FABM e FABM-PISCES ---")
+    fabm_pisces_dir = os.path.join(root_dir, "fabm-pisces-4.2")
+    if not os.path.exists(fabm_pisces_dir):
+        run_cmd("git clone https://gitlab.mercator-ocean.fr/pub/neccton/fabm-pisces.git fabm-pisces-4.2", cwd=root_dir)
+    else:
+        print(f"La directory {fabm_pisces_dir} esiste già.")
+
+    fabm_dir = os.path.join(root_dir, "fabm")
+    if not os.path.exists(fabm_dir):
+        run_cmd("git clone https://github.com/fabm-model/fabm.git", cwd=root_dir)
+    else:
+        print(f"La directory {fabm_dir} esiste già.")
+
+    compile_script = os.path.join(root_dir, "fabm-pisces-4.2", "testcases", "compile_fabm_BGCModel.sh")
+    build_dir = os.path.join(root_dir, "build")
+    local_dir = os.path.join(root_dir, "local")
+    expected_fabm_lib = os.path.join(root_dir, "build", "fabm", "libfabm.a")
+    expected_nemo_lib = os.path.join(root_dir, "local", "fabm", "nemo", "lib64", "libfabm.a")
+    include_dir = os.path.join(root_dir, "local", "fabm", "nemo", "include")
+
+    should_compile_fabm_pisces = (
+        (
+            not os.path.exists(build_dir)
+            or not os.path.exists(local_dir)
+            or not os.path.exists(expected_fabm_lib)
+            or not os.path.exists(expected_nemo_lib)
+        )
+        and os.path.exists(compile_script)
+        and os.path.exists(fabm_dir)
+        and os.path.exists(fabm_pisces_dir)
+    )
+    if should_compile_fabm_pisces:
+        if os.path.exists(compile_script):
+            with open(compile_script, "r") as f:
+                compile_lines = f.readlines()
+
+            filtered_lines = []
+            for line in compile_lines:
+                stripped = line.strip()
+                if stripped.startswith("module purge"):
+                    continue
+                if stripped.startswith("export MODULEPATH="):
+                    continue
+                if stripped.startswith("module load prgenv/intel"):
+                    continue
+                filtered_lines.append(line)
+
+            for idx, line in enumerate(filtered_lines):
+                if line.lstrip().startswith("compiler="):
+                    filtered_lines[idx] = 'compiler="mpiifort"\n'
+                    break
+
+            updated_lines = []
+            inserted_path_echo = False
+            inserted_model_path_echo = False
+            inserted_compiler_echo = False
+            inserted_compiled_path_echo = False
+            for line in filtered_lines:
+                updated_lines.append(line)
+                if not inserted_path_echo and re.match(r"^\s*path_to_fabm\s*=", line):
+                    updated_lines.append('echo "path_to_fabm: $path_to_fabm"\n')
+                    inserted_path_echo = True
+                if not inserted_model_path_echo and re.match(r"^\s*path_to_model\s*=", line):
+                    updated_lines.append('echo "path_to_model: $path_to_model"\n')
+                    inserted_model_path_echo = True
+                if not inserted_compiler_echo and re.match(r'^\s*compiler\s*=', line):
+                    updated_lines.append('echo "compiler: $compiler"\n')
+                    updated_lines.append('echo "path: $(which $compiler)"\n')
+                    inserted_compiler_echo = True
+                if not inserted_compiled_path_echo and re.match(r"^\s*path_compiled_fabm\s*=", line):
+                    updated_lines.append('echo "path_compiled_fabm: $path_compiled_fabm"\n')
+                    inserted_compiled_path_echo = True
+
+            with open(compile_script, "w") as f:
+                f.writelines(updated_lines)
+
+            os.chmod(compile_script, 0o755)
+
+        print("\n--- Compilazione FABM-PISCES ---")
+        run_cmd("./fabm-pisces-4.2/testcases/compile_fabm_BGCModel.sh", cwd=root_dir, extra_modules=["cmake/3.27.7"])
+    else:
+        print("\n--- FABM-PISCES già compilato correttamente ---")
+
+    # ---------------------------------------------------------------------------
+    # 6. Clone NEMO v5.0 e setup PSyclone
+    # ---------------------------------------------------------------------------
+    print("\n--- 6. Setup NEMO v5.0 e PSyclone ---")
     nemo_dir = os.path.join(root_dir, "nemo")
     if not os.path.exists(nemo_dir):
         run_cmd("git clone https://forge.nemo-ocean.eu/nemo/nemo.git", cwd=root_dir)
@@ -357,9 +443,9 @@ def main():
     run_cmd("source ./PSyclone/bin/activate && python -m pip install psyclone==2.5.0 --require-virtualenv", cwd=nemo_dir, extra_modules=["anaconda3/2023.09-0"])
 
     # ---------------------------------------------------------------------------
-    # 6. Configurazione e generazione architetture NEMO
+    # 7. Configurazione e generazione architetture NEMO
     # ---------------------------------------------------------------------------
-    print("\n--- 6. Configurazione File Architettura NEMO ---")
+    print("\n--- 7. Configurazione File Architettura NEMO ---")
     nemo_arch_dir = os.path.join(nemo_dir, "arch")
     build_arch_auto_path = os.path.join(nemo_arch_dir, "build_arch-auto.sh")
 
@@ -410,7 +496,7 @@ def main():
     run_cmd(cmd_arch_no_oasis, cwd=nemo_arch_dir, env_modules=False)
 
     # ---------------------------------------------------------------------------
-    # 7. Copy of the shell scripts to load modules and set environment variables for NEMO compilation
+    # 8. Copy of the shell scripts to load modules and set environment variables for NEMO compilation
     #    in the <nemo_dir>/arch directory, for use with the compilation of NEMO or the REBUILD_NEMO tool.
     # ---------------------------------------------------------------------------
 
@@ -418,7 +504,7 @@ def main():
     shutil.copy(nemo_env_no_oasis_path, os.path.join(nemo_arch_dir, "arch-auto_no_oasis.env"))
 
     # ---------------------------------------------------------------------------
-    # 8. Aggiunta flag key_xios3 per la configurazione ORCA2_ICE_PISCES (se mancante)
+    # 9. Aggiunta flag key_xios3 per la configurazione ORCA2_ICE_PISCES (se mancante)
     #    e aggiunta della configurazione X3_ORCA2_ICE_PISCES in ref_cfgs.txt (se mancante)
     # ---------------------------------------------------------------------------
 
