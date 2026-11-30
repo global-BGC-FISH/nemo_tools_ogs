@@ -25,12 +25,11 @@ python postproc/generate_monthly_total_chl.py --expdir /absolute/path/EXP00 --pr
 
 The experiment directory must exist and end in `EXPNN`, where `NN` is two
 digits. For each `ORCA2_1m_YYYY0101_YYYY1231_ptrc_T.nc` containing both `NCHL`
-and `DCHL`, the script writes
-`PREFIX_1m_YYYY0101_YYYY1231_CHL_TOT.nc` in that directory, replacing any
-existing output of that name. Missing input variables are reported and skipped;
-if no eligible inputs are found, the command fails. `CHL_TOT` is the
-element-wise sum multiplied by 1000, in mgChl/m3. Missing values in either
-input remain missing in the output.
+and `DCHL`, the script writes `PREFIX_1m_YYYY_CHL_TOT.nc` in that directory,
+replacing any existing output of that name. Missing input variables are
+reported and skipped; if no eligible inputs are found, the command fails.
+`CHL_TOT` is the element-wise sum, already expressed in mgChl/m3. Missing
+values in either input remain missing in the output.
 
 ### Compute regional monthly total chlorophyll means
 
