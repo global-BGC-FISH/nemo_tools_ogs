@@ -433,7 +433,7 @@ def main():
             os.chmod(compile_script, 0o755)
 
         print("\n--- Compilazione FABM-PISCES ---")
-        run_cmd("./fabm-pisces-4.2/testcases/compile_fabm_BGCModel.sh", cwd=root_dir, extra_modules=["cmake/3.27.7"])
+        run_cmd("./fabm-pisces-4.2/testcases/compile_fabm_BGCModel.sh", cwd=root_dir, extra_modules=["cmake/3.27.9"])
     else:
         print("\n--- FABM-PISCES già compilato correttamente ---")
 
