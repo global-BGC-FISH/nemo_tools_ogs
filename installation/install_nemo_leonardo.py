@@ -493,11 +493,11 @@ def main():
                 f'{indentation}OASIS_INC="-I%OASIS_PREFIX/build-static/lib/mct '
                 '-I%OASIS_PREFIX/build-static/lib/psmile.MPI1"\n'
             )
-        elif re.match(r"^%CPP[ \t]+", line) and "%FABM_INC" not in line:
+        elif re.match(r"^%CPP(?=[ \t]|$)", line) and "%FABM_INC" not in line:
             updated_arch_lines.append(f"{line.rstrip()} %FABM_INC\n")
-        elif re.match(r"^%USER_INC[ \t]+", line) and "%FABM_INC" not in line:
+        elif re.match(r"^%USER_INC(?=[ \t]|$)", line) and "%FABM_INC" not in line:
             updated_arch_lines.append(f"{line.rstrip()} %FABM_INC\n")
-        elif re.match(r"^%LDFLAGS[ \t]+", line) and "%FABM_LIB" not in line:
+        elif re.match(r"^%LDFLAGS(?=[ \t]|$)", line) and "%FABM_LIB" not in line:
             updated_arch_lines.append(f"{line.rstrip()} %FABM_LIB\n")
         else:
             updated_arch_lines.append(line)

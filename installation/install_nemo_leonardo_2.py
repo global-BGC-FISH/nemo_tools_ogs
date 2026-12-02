@@ -511,11 +511,11 @@ def main():
                 and line[len("%OASIS_INC"):].strip()
             ):
                 line = oasis_inc_line
-            elif re.match(r"^%CPP[ \t]+", line) and "%FABM_INC" not in line:
+            elif re.match(r"^%CPP(?=[ \t]|$)", line) and "%FABM_INC" not in line:
                 line = f"{line.rstrip()} %FABM_INC\n"
-            elif re.match(r"^%USER_INC[ \t]+", line) and "%FABM_INC" not in line:
+            elif re.match(r"^%USER_INC(?=[ \t]|$)", line) and "%FABM_INC" not in line:
                 line = f"{line.rstrip()} %FABM_INC\n"
-            elif re.match(r"^%LDFLAGS[ \t]+", line) and "%FABM_LIB" not in line:
+            elif re.match(r"^%LDFLAGS(?=[ \t]|$)", line) and "%FABM_LIB" not in line:
                 line = f"{line.rstrip()} %FABM_LIB\n"
 
             updated_lines.append(line)
