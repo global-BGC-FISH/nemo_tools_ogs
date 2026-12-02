@@ -293,58 +293,9 @@ def main():
     print(f"XIOS3 (senza OASIS) installato in: {xios_no_oasis_dir}")
 
     # ---------------------------------------------------------------------------
-    # 4. Creazione dei file d'ambiente nemo_env.sh e nemo_env_no_oasis.sh
+    # 4. Clone dei repository FABM e FABM-PISCES
     # ---------------------------------------------------------------------------
-    print("\n--- 4. Creazione dei file di ambiente nemo_env*.sh ---")
-    
-    nemo_env_path = os.path.join(root_dir, "nemo_env.sh")
-    if not os.path.exists(nemo_env_path):
-        print(f"Creazione del file {nemo_env_path}")
-        nemo_env_content = textwrap.dedent(f"""
-            module purge
-            export LD_LIBRARY_PATH=""
-            module load {G100_MODULES['intel']}
-            module load {G100_MODULES['netcdf_c']}
-            module load {G100_MODULES['netcdf_fortran']}
-            module load {G100_MODULES['hdf5']}
-            module load anaconda3/2023.09-0
-            OASIS3_DIR={oasis_dir}
-            XIOS_DIR={xios_dir}
-            XIOS_NO_OASIS_DIR={xios_no_oasis_dir}
-            export LD_LIBRARY_PATH=$(echo "$LD_LIBRARY_PATH" | tr ':' '\\n' | grep -vx "${{XIOS_NO_OASIS_DIR}}/lib/" | paste -sd:)
-            export LD_LIBRARY_PATH=$OASIS3_DIR/INSTALL_OASIS.g100/lib/:$XIOS_DIR/lib/:${{LD_LIBRARY_PATH}}
-        """)
-        with open(nemo_env_path, "w") as f:
-            f.write(nemo_env_content)
-    else:
-        print(f"Il file {nemo_env_path} è già esistente.")
-
-    nemo_env_no_oasis_path = os.path.join(root_dir, "nemo_env_no_oasis.sh")
-    if not os.path.exists(nemo_env_no_oasis_path):
-        print(f"Creazione del file {nemo_env_no_oasis_path}")
-        nemo_env_no_oasis_content = textwrap.dedent(f"""
-            module purge
-            export LD_LIBRARY_PATH=""
-            module load {G100_MODULES['intel']}
-            module load {G100_MODULES['netcdf_c']}
-            module load {G100_MODULES['netcdf_fortran']}
-            module load {G100_MODULES['hdf5']}
-            module load anaconda3/2023.09-0
-            OASIS3_DIR={oasis_dir}
-            XIOS_DIR={xios_dir}
-            XIOS_NO_OASIS_DIR={xios_no_oasis_dir}
-            export LD_LIBRARY_PATH=$(echo "$LD_LIBRARY_PATH" | tr ':' '\\n' | grep -vx "${{XIOS_DIR}}/lib/" | paste -sd:)
-            export LD_LIBRARY_PATH=$OASIS3_DIR/INSTALL_OASIS.g100/lib/:$XIOS_NO_OASIS_DIR/lib/:${{LD_LIBRARY_PATH}}
-        """)
-        with open(nemo_env_no_oasis_path, "w") as f:
-            f.write(nemo_env_no_oasis_content)
-    else:
-        print(f"Il file {nemo_env_no_oasis_path} è già esistente.")
-
-    # ---------------------------------------------------------------------------
-    # 5. Clone dei repository FABM e FABM-PISCES
-    # ---------------------------------------------------------------------------
-    print("\n--- 5. Clone dei repository FABM e FABM-PISCES ---")
+    print("\n--- 4. Clone dei repository FABM e FABM-PISCES ---")
     fabm_pisces_dir = os.path.join(root_dir, "fabm-pisces-4.2")
     if not os.path.exists(fabm_pisces_dir):
         run_cmd("git clone https://gitlab.mercator-ocean.fr/pub/neccton/fabm-pisces.git fabm-pisces-4.2", cwd=root_dir)
@@ -427,6 +378,55 @@ def main():
         run_cmd("./fabm-pisces-4.2/testcases/compile_fabm_BGCModel.sh", cwd=root_dir, extra_modules=["cmake/3.27.7"])
     else:
         print("\n--- FABM-PISCES già compilato correttamente ---")
+
+    # ---------------------------------------------------------------------------
+    # 5. Creazione dei file d'ambiente nemo_env.sh e nemo_env_no_oasis.sh
+    # ---------------------------------------------------------------------------
+    print("\n--- 5. Creazione dei file di ambiente nemo_env*.sh ---")
+
+    nemo_env_path = os.path.join(root_dir, "nemo_env.sh")
+    if not os.path.exists(nemo_env_path):
+        print(f"Creazione del file {nemo_env_path}")
+        nemo_env_content = textwrap.dedent(f"""
+            module purge
+            export LD_LIBRARY_PATH=""
+            module load {G100_MODULES['intel']}
+            module load {G100_MODULES['netcdf_c']}
+            module load {G100_MODULES['netcdf_fortran']}
+            module load {G100_MODULES['hdf5']}
+            module load anaconda3/2023.09-0
+            OASIS3_DIR={oasis_dir}
+            XIOS_DIR={xios_dir}
+            XIOS_NO_OASIS_DIR={xios_no_oasis_dir}
+            export LD_LIBRARY_PATH=$(echo "$LD_LIBRARY_PATH" | tr ':' '\\n' | grep -vx "${{XIOS_NO_OASIS_DIR}}/lib/" | paste -sd:)
+            export LD_LIBRARY_PATH=$OASIS3_DIR/INSTALL_OASIS.g100/lib/:$XIOS_DIR/lib/:${{LD_LIBRARY_PATH}}
+        """)
+        with open(nemo_env_path, "w") as f:
+            f.write(nemo_env_content)
+    else:
+        print(f"Il file {nemo_env_path} è già esistente.")
+
+    nemo_env_no_oasis_path = os.path.join(root_dir, "nemo_env_no_oasis.sh")
+    if not os.path.exists(nemo_env_no_oasis_path):
+        print(f"Creazione del file {nemo_env_no_oasis_path}")
+        nemo_env_no_oasis_content = textwrap.dedent(f"""
+            module purge
+            export LD_LIBRARY_PATH=""
+            module load {G100_MODULES['intel']}
+            module load {G100_MODULES['netcdf_c']}
+            module load {G100_MODULES['netcdf_fortran']}
+            module load {G100_MODULES['hdf5']}
+            module load anaconda3/2023.09-0
+            OASIS3_DIR={oasis_dir}
+            XIOS_DIR={xios_dir}
+            XIOS_NO_OASIS_DIR={xios_no_oasis_dir}
+            export LD_LIBRARY_PATH=$(echo "$LD_LIBRARY_PATH" | tr ':' '\\n' | grep -vx "${{XIOS_DIR}}/lib/" | paste -sd:)
+            export LD_LIBRARY_PATH=$OASIS3_DIR/INSTALL_OASIS.g100/lib/:$XIOS_NO_OASIS_DIR/lib/:${{LD_LIBRARY_PATH}}
+        """)
+        with open(nemo_env_no_oasis_path, "w") as f:
+            f.write(nemo_env_no_oasis_content)
+    else:
+        print(f"Il file {nemo_env_no_oasis_path} è già esistente.")
 
     # ---------------------------------------------------------------------------
     # 6. Clone NEMO v5.0 e setup PSyclone
