@@ -399,7 +399,7 @@ def main():
             XIOS_DIR={xios_dir}
             XIOS_NO_OASIS_DIR={xios_no_oasis_dir}
             export LD_LIBRARY_PATH=$(echo "$LD_LIBRARY_PATH" | tr ':' '\\n' | grep -vx "${{XIOS_NO_OASIS_DIR}}/lib/" | paste -sd:)
-            export LD_LIBRARY_PATH=$OASIS3_DIR/INSTALL_OASIS.g100/lib/:$XIOS_DIR/lib/:${{LD_LIBRARY_PATH}}
+            export LD_LIBRARY_PATH={fabm_prefix}/lib64/:$OASIS3_DIR/INSTALL_OASIS.g100/lib/:$XIOS_DIR/lib/:${{LD_LIBRARY_PATH}}
         """)
         with open(nemo_env_path, "w") as f:
             f.write(nemo_env_content)
@@ -421,7 +421,7 @@ def main():
             XIOS_DIR={xios_dir}
             XIOS_NO_OASIS_DIR={xios_no_oasis_dir}
             export LD_LIBRARY_PATH=$(echo "$LD_LIBRARY_PATH" | tr ':' '\\n' | grep -vx "${{XIOS_DIR}}/lib/" | paste -sd:)
-            export LD_LIBRARY_PATH=$OASIS3_DIR/INSTALL_OASIS.g100/lib/:$XIOS_NO_OASIS_DIR/lib/:${{LD_LIBRARY_PATH}}
+            export LD_LIBRARY_PATH={fabm_prefix}/lib64/:$OASIS3_DIR/INSTALL_OASIS.g100/lib/:$XIOS_NO_OASIS_DIR/lib/:${{LD_LIBRARY_PATH}}
         """)
         with open(nemo_env_no_oasis_path, "w") as f:
             f.write(nemo_env_no_oasis_content)
