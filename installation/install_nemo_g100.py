@@ -435,7 +435,6 @@ def main():
     if not os.path.exists(nemo_dir):
         run_cmd("git clone https://forge.nemo-ocean.eu/nemo/nemo.git", cwd=root_dir)
         run_cmd("git switch 843-implement-fabm-coupler-interface", cwd=nemo_dir)
-#       run_cmd("git switch branch_5.0", cwd=nemo_dir)
 
     # Setup PSyclone (con anaconda3/2023.09-0)
     psyclone_env_dir = os.path.join(nemo_dir, "PSyclone")
