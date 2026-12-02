@@ -370,9 +370,10 @@ def main():
     compile_script = os.path.join(root_dir, "fabm-pisces-4.2", "testcases", "compile_fabm_BGCModel.sh")
     build_dir = os.path.join(root_dir, "build")
     local_dir = os.path.join(root_dir, "local")
+    fabm_prefix = os.path.join(root_dir, "local", "fabm", "nemo")
     expected_fabm_lib = os.path.join(root_dir, "build", "fabm", "libfabm.a")
-    expected_nemo_lib = os.path.join(root_dir, "local", "fabm", "nemo", "lib64", "libfabm.a")
-    include_dir = os.path.join(root_dir, "local", "fabm", "nemo", "include")
+    expected_nemo_lib = os.path.join(fabm_prefix, "lib64", "libfabm.a")
+    include_dir = os.path.join(fabm_prefix, "include")
 
     should_compile_fabm_pisces = (
         (
@@ -457,46 +458,96 @@ def main():
     print("\n--- 7. Configurazione File Architettura NEMO ---")
     nemo_arch_dir = os.path.join(nemo_dir, "arch")
     build_arch_auto_path = os.path.join(nemo_arch_dir, "build_arch-auto.sh")
+    build_arch_auto_mod_path = os.path.join(nemo_arch_dir, "build_arch-auto_mod.sh")
 
     with open(build_arch_auto_path, "r") as f:
-        arch_script_content = f.read()
+        arch_script_content = f.readlines()
 
-    # SPIEGAZIONE DETTAGLIATA REGEX PER build_arch-auto.sh:
-    # r'...'             -> Raw String per evitare interferenze nell'interpretazione dei caratteri speciali.
-    # (OASIS_INC=.*?)    -> PRIMO GRUPPO DI CATTURA (diverrà il Backreference \1):
-    #                       'OASIS_INC=' seguito da qualsiasi carattere ('.') ripetuto zero o più volte ('*')
-    #                       in modalità non-greedy ('?'), fermandosi appena incontra la parola 'build'.
-    # build              -> Match letterale del testo che intendiamo sostituire con 'build-static'.
-    # (/|\b)             -> SECONDO GRUPPO DI CATTURA (diverrà il Backreference \2):
-    #                       '/' rappresenta lo slash letterale; '|' è l'operatore logico OR;
-    #                       '\b' è il Word Boundary (limite di parola, ossia la transizione tra un carattere alfanumerico e uno spazio/carattere speciale).
-    #
-    # SOSTITUZIONE r'\1build-static\2':
-    # \1                 -> BACKREFERENCE 1: Riscrive fedelmente tutto il testo catturato dal 1° gruppo (ossia la riga fino a 'OASIS_INC=...').
-    # build-static       -> Testo sostitutivo inserito al posto di 'build'.
-    # \2                 -> BACKREFERENCE 2: Riscrive fedelmente il carattere identificato dal 2° gruppo (lo slash '/' oppure il confine di parola '\b').
+    fabm_arch_lines = [
+        "%FABM_INC            -I$FABM_INC\n",
+        "%FABM_LIB            -L$FABM_LIB -lfabm\n",
+    ]
+    fabm_option_line = "       --fabm_prefix)    FABM_prefix=${2}      ; shift ;;\n"
+    fabm_section_lines = [
+        "#\n",
+        "#-----------------------------------------------------\n",
+        "# FABM\n",
+        "#-----------------------------------------------------\n",
+        "#\n",
+        "FABM_prefix=${FABM_prefix:-notdef}\n",
+        'if [ "$FABM_prefix" != "no" ]\n',
+        "then\n",
+        "    FABM_INC=$FABM_prefix/include/\n",
+        "    FABM_LIB=$FABM_prefix/lib64/\n",
+        "else\n",
+        '    FABM_INC=""\n',
+        '    FABM_LIB=""\n',
+        "fi\n",
+    ]
 
-    arch_script_content_mod = re.sub(
-        r'(?m)^(\s*)OASIS_INC="-I%OASIS_PREFIX/.*$',
-        r'\1OASIS_INC="-I%OASIS_PREFIX/build-static/lib/mct -I%OASIS_PREFIX/build-static/lib/psmile.MPI1"',
-        arch_script_content
+    updated_arch_lines = []
+    for line in arch_script_content:
+        if re.match(r'^\s*OASIS_INC="-I%OASIS_PREFIX/', line):
+            indentation = line[:len(line) - len(line.lstrip())]
+            updated_arch_lines.append(
+                f'{indentation}OASIS_INC="-I%OASIS_PREFIX/build-static/lib/mct '
+                '-I%OASIS_PREFIX/build-static/lib/psmile.MPI1"\n'
+            )
+        elif re.match(r"^%CPP[ \t]+", line) and "%FABM_INC" not in line:
+            updated_arch_lines.append(f"{line.rstrip()} %FABM_INC\n")
+        elif re.match(r"^%USER_INC[ \t]+", line) and "%FABM_INC" not in line:
+            updated_arch_lines.append(f"{line.rstrip()} %FABM_INC\n")
+        elif re.match(r"^%LDFLAGS[ \t]+", line) and "%FABM_LIB" not in line:
+            updated_arch_lines.append(f"{line.rstrip()} %FABM_LIB\n")
+        else:
+            updated_arch_lines.append(line)
+
+    arch_script_content_mod = []
+    missing_fabm_arch_lines = [
+        fabm_line for fabm_line in fabm_arch_lines
+        if fabm_line not in updated_arch_lines
+    ]
+    has_fabm_option = fabm_option_line in updated_arch_lines
+    has_fabm_section = any(
+        line.strip() == "# FABM" for line in updated_arch_lines
     )
-    with open(build_arch_auto_path, "w") as f:
-        f.write(arch_script_content_mod)
+    for index, line in enumerate(updated_arch_lines):
+        if (
+            not has_fabm_section
+            and line.strip() == "#"
+            and index + 2 < len(updated_arch_lines)
+            and updated_arch_lines[index + 1].strip()
+            == "#-----------------------------------------------------"
+            and updated_arch_lines[index + 2].strip() == "# PSyclone"
+        ):
+            arch_script_content_mod.extend(fabm_section_lines)
+            has_fabm_section = True
 
-    os.chmod(build_arch_auto_path, 0o755)
+        arch_script_content_mod.append(line)
+        if missing_fabm_arch_lines and line.startswith("%OASIS_LIB"):
+            arch_script_content_mod.extend(missing_fabm_arch_lines)
+            missing_fabm_arch_lines = []
+        if not has_fabm_option and line.startswith("       --oasis_prefix)"):
+            arch_script_content_mod.append(fabm_option_line)
+            has_fabm_option = True
+
+    with open(build_arch_auto_mod_path, "w") as f:
+        f.writelines(arch_script_content_mod)
+
+    os.chmod(build_arch_auto_mod_path, 0o755)
 
     # Esecuzione build_arch-auto.sh (con OASIS)
     cmd_arch_oasis = (
         f"source {os.path.join(root_dir, 'nemo_env.sh')} && "
         f"source {os.path.join(psyclone_env_dir, 'bin', 'activate')} && "
-        f"./build_arch-auto.sh "
+        f"./build_arch-auto_mod.sh "
         f"--archname arch-auto.fcm "
         f"--NETCDF_C_prefix {netcdf_prefix} "
         f"--NETCDF_F_prefix {netcdff_prefix} "
         f"--HDF5_prefix {hdf5_prefix} "
         f"--XIOS_prefix {xios_dir} "
-        f"--OASIS_prefix {oasis_dir}/INSTALL_OASIS.leonardo"
+        f"--OASIS_prefix {oasis_dir}/INSTALL_OASIS.leonardo "
+        f"--fabm_prefix {fabm_prefix}"
     )
     run_cmd(cmd_arch_oasis, cwd=nemo_arch_dir, env_modules=False)
 
@@ -504,12 +555,13 @@ def main():
     cmd_arch_no_oasis = (
         f"source {os.path.join(root_dir, 'nemo_env_no_oasis.sh')} && "
         f"source {os.path.join(psyclone_env_dir, 'bin', 'activate')} && "
-        f"./build_arch-auto.sh "
+        f"./build_arch-auto_mod.sh "
         f"--archname arch-auto_no_oasis.fcm "
         f"--NETCDF_C_prefix {netcdf_prefix} "
         f"--NETCDF_F_prefix {netcdff_prefix} "
         f"--HDF5_prefix {hdf5_prefix} "
-        f"--XIOS_prefix {xios_no_oasis_dir}"
+        f"--XIOS_prefix {xios_no_oasis_dir} "
+        f"--fabm_prefix {fabm_prefix}"
     )
     run_cmd(cmd_arch_no_oasis, cwd=nemo_arch_dir, env_modules=False)
 
@@ -522,12 +574,28 @@ def main():
     shutil.copy(nemo_env_no_oasis_path, os.path.join(nemo_arch_dir, "arch-auto_no_oasis.env"))
 
     # ---------------------------------------------------------------------------
-    # 9. Aggiunta flag key_xios3 per la configurazione ORCA2_ICE_PISCES (se mancante)
+    # 9. Aggiunta flag key_xios3 per le configurazioni ORCA2_ICE_PISCES
+    #    e ORCA2_FABM_PISCES (se mancante)
     #    e aggiunta della configurazione X3_ORCA2_ICE_PISCES in ref_cfgs.txt (se mancante)
     # ---------------------------------------------------------------------------
 
     cpp_file = os.path.join(
         nemo_dir, "cfgs", "ORCA2_ICE_PISCES", "cpp_ORCA2_ICE_PISCES.fcm"
+    )
+    with open(cpp_file, "r", newline="") as f:
+        cpp_lines = f.readlines()
+    if len(cpp_lines) != 1:
+        raise RuntimeError("Expected exactly one line in {}".format(cpp_file))
+    if "key_xios3" not in cpp_lines[0].split():
+        line_ending = "\r\n" if cpp_lines[0].endswith("\r\n") else (
+            "\n" if cpp_lines[0].endswith("\n") else ""
+        )
+        cpp_lines[0] = cpp_lines[0].rstrip("\r\n") + " key_xios3" + line_ending
+        with open(cpp_file, "w", newline="") as f:
+            f.writelines(cpp_lines)
+
+    cpp_file = os.path.join(
+        nemo_dir, "cfgs", "ORCA2_FABM_PISCES", "cpp_ORCA2_FABM_PISCES.fcm"
     )
     with open(cpp_file, "r", newline="") as f:
         cpp_lines = f.readlines()
