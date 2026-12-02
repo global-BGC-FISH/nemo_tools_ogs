@@ -503,15 +503,16 @@ def main():
             updated_arch_lines.append(line)
 
     arch_script_content_mod = []
-    missing_fabm_arch_lines = [
-        fabm_line for fabm_line in fabm_arch_lines
-        if fabm_line not in updated_arch_lines
-    ]
     has_fabm_option = fabm_option_line in updated_arch_lines
     has_fabm_section = any(
         line.strip() == "# FABM" for line in updated_arch_lines
     )
     for index, line in enumerate(updated_arch_lines):
+        if (
+            re.match(r"^%FABM_INC(?=[ \t]|$)", line)
+            or re.match(r"^%FABM_LIB(?=[ \t]|$)", line)
+        ):
+            continue
         if (
             not has_fabm_section
             and line.strip() == "#"
@@ -524,9 +525,8 @@ def main():
             has_fabm_section = True
 
         arch_script_content_mod.append(line)
-        if missing_fabm_arch_lines and line.startswith("%OASIS_LIB"):
-            arch_script_content_mod.extend(missing_fabm_arch_lines)
-            missing_fabm_arch_lines = []
+        if line.startswith("%OASIS_LIB"):
+            arch_script_content_mod.extend(fabm_arch_lines)
         if not has_fabm_option and line.startswith("       --oasis_prefix)"):
             arch_script_content_mod.append(fabm_option_line)
             has_fabm_option = True

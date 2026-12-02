@@ -500,11 +500,12 @@ def main():
             fcm_lines = f.readlines()
 
         updated_lines = []
-        missing_fabm_arch_lines = [
-            fabm_line for fabm_line in fabm_arch_lines
-            if fabm_line not in fcm_lines
-        ]
         for line in fcm_lines:
+            if (
+                re.match(r"^%FABM_INC(?=[ \t]|$)", line)
+                or re.match(r"^%FABM_LIB(?=[ \t]|$)", line)
+            ):
+                continue
             if (
                 update_oasis_inc
                 and line.startswith("%OASIS_INC")
@@ -519,9 +520,8 @@ def main():
                 line = f"{line.rstrip()} %FABM_LIB\n"
 
             updated_lines.append(line)
-            if missing_fabm_arch_lines and line.startswith("%OASIS_LIB"):
-                updated_lines.extend(missing_fabm_arch_lines)
-                missing_fabm_arch_lines = []
+            if line.startswith("%OASIS_LIB"):
+                updated_lines.extend(fabm_arch_lines)
 
         with open(file_path, "w") as f:
             f.writelines(updated_lines)
