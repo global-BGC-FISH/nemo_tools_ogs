@@ -360,9 +360,10 @@ def main():
     compile_script = os.path.join(root_dir, "fabm-pisces-4.2", "testcases", "compile_fabm_BGCModel.sh")
     build_dir = os.path.join(root_dir, "build")
     local_dir = os.path.join(root_dir, "local")
+    fabm_prefix = os.path.join(root_dir, "local", "fabm", "nemo")
     expected_fabm_lib = os.path.join(root_dir, "build", "fabm", "libfabm.a")
-    expected_nemo_lib = os.path.join(root_dir, "local", "fabm", "nemo", "lib64", "libfabm.a")
-    include_dir = os.path.join(root_dir, "local", "fabm", "nemo", "include")
+    expected_nemo_lib = os.path.join(fabm_prefix, "lib64", "libfabm.a")
+    include_dir = os.path.join(fabm_prefix, "include")
 
     should_compile_fabm_pisces = (
         (
@@ -446,20 +447,6 @@ def main():
     # ---------------------------------------------------------------------------
     print("\n--- 7. Configurazione File Architettura NEMO ---")
     nemo_arch_dir = os.path.join(nemo_dir, "arch")
-    build_arch_auto_path = os.path.join(nemo_arch_dir, "build_arch-auto.sh")
-
-    with open(build_arch_auto_path, "r") as f:
-        arch_script_content = f.read()
-
-    arch_script_content_mod = re.sub(
-        r'(?m)^(\s*)OASIS_INC="-I%OASIS_PREFIX/.*$',
-        r'\1OASIS_INC="-I%OASIS_PREFIX/build-static/lib/mct -I%OASIS_PREFIX/build-static/lib/psmile.MPI1"',
-        arch_script_content
-    )
-    with open(build_arch_auto_path, "w") as f:
-        f.write(arch_script_content_mod)
-
-    os.chmod(build_arch_auto_path, 0o755)
 
     # Esecuzione build_arch-auto.sh (con OASIS e con i 3 flag specifici per G100)
     cmd_arch_oasis = (
@@ -494,6 +481,50 @@ def main():
     )
     run_cmd(cmd_arch_no_oasis, cwd=nemo_arch_dir, env_modules=False)
 
+    fabm_arch_lines = [
+        f"%FABM_INC            -I{os.path.join(fabm_prefix, 'include')}\n",
+        f"%FABM_LIB            -L{os.path.join(fabm_prefix, 'lib64')} -lfabm\n",
+    ]
+    oasis_inc_line = (
+        f"%OASIS_INC            "
+        f"-I{os.path.join(oasis_dir, 'INSTALL_OASIS.g100', 'build-static', 'lib', 'mct')} "
+        f"-I{os.path.join(oasis_dir, 'INSTALL_OASIS.g100', 'build-static', 'lib', 'psmile.MPI1')}\n"
+    )
+
+    def update_fcm_file(file_path, update_oasis_inc=False):
+        with open(file_path, "r") as f:
+            fcm_lines = f.readlines()
+
+        updated_lines = []
+        for line in fcm_lines:
+            if (
+                re.match(r"^%FABM_INC(?=[ \t]|$)", line)
+                or re.match(r"^%FABM_LIB(?=[ \t]|$)", line)
+            ):
+                continue
+            if (
+                update_oasis_inc
+                and line.startswith("%OASIS_INC")
+                and line[len("%OASIS_INC"):].strip()
+            ):
+                line = oasis_inc_line
+            elif re.match(r"^%CPP(?=[ \t]|$)", line) and "%FABM_INC" not in line:
+                line = f"{line.rstrip()} %FABM_INC\n"
+            elif re.match(r"^%USER_INC(?=[ \t]|$)", line) and "%FABM_INC" not in line:
+                line = f"{line.rstrip()} %FABM_INC\n"
+            elif re.match(r"^%LDFLAGS(?=[ \t]|$)", line) and "%FABM_LIB" not in line:
+                line = f"{line.rstrip()} %FABM_LIB\n"
+
+            updated_lines.append(line)
+            if line.startswith("%OASIS_LIB"):
+                updated_lines.extend(fabm_arch_lines)
+
+        with open(file_path, "w") as f:
+            f.writelines(updated_lines)
+
+    update_fcm_file(os.path.join(nemo_arch_dir, "arch-auto.fcm"), True)
+    update_fcm_file(os.path.join(nemo_arch_dir, "arch-auto_no_oasis.fcm"))
+
     # ---------------------------------------------------------------------------
     # 8. Copy of the shell scripts to load modules and set environment variables for NEMO compilation
     #    in the <nemo_dir>/arch directory, for use with the compilation of NEMO or the REBUILD_NEMO tool.
@@ -503,12 +534,28 @@ def main():
     shutil.copy(nemo_env_no_oasis_path, os.path.join(nemo_arch_dir, "arch-auto_no_oasis.env"))
 
     # ---------------------------------------------------------------------------
-    # 9. Aggiunta flag key_xios3 per la configurazione ORCA2_ICE_PISCES (se mancante)
+    # 9. Aggiunta flag key_xios3 per le configurazioni ORCA2_ICE_PISCES
+    #    e ORCA2_FABM_PISCES (se mancante)
     #    e aggiunta della configurazione X3_ORCA2_ICE_PISCES in ref_cfgs.txt (se mancante)
     # ---------------------------------------------------------------------------
 
     cpp_file = os.path.join(
         nemo_dir, "cfgs", "ORCA2_ICE_PISCES", "cpp_ORCA2_ICE_PISCES.fcm"
+    )
+    with open(cpp_file, "r", newline="") as f:
+        cpp_lines = f.readlines()
+    if len(cpp_lines) != 1:
+        raise RuntimeError("Expected exactly one line in {}".format(cpp_file))
+    if "key_xios3" not in cpp_lines[0].split():
+        line_ending = "\r\n" if cpp_lines[0].endswith("\r\n") else (
+            "\n" if cpp_lines[0].endswith("\n") else ""
+        )
+        cpp_lines[0] = cpp_lines[0].rstrip("\r\n") + " key_xios3" + line_ending
+        with open(cpp_file, "w", newline="") as f:
+            f.writelines(cpp_lines)
+
+    cpp_file = os.path.join(
+        nemo_dir, "cfgs", "ORCA2_FABM_PISCES", "cpp_ORCA2_FABM_PISCES.fcm"
     )
     with open(cpp_file, "r", newline="") as f:
         cpp_lines = f.readlines()
