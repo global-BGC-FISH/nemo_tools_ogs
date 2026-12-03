@@ -485,6 +485,7 @@ def main():
     )
     run_cmd(cmd_arch_no_oasis, cwd=nemo_arch_dir, env_modules=False)
 
+    print("Update dei files .fcm con FABM include e library files")
     fabm_arch_lines = [
         f"%FABM_INC            -I{os.path.join(fabm_prefix, 'include')}\n",
         f"%FABM_LIB            -L{os.path.join(fabm_prefix, 'lib64')} -lfabm\n",
@@ -528,6 +529,14 @@ def main():
 
     update_fcm_file(os.path.join(nemo_arch_dir, "arch-auto.fcm"), True)
     update_fcm_file(os.path.join(nemo_arch_dir, "arch-auto_no_oasis.fcm"))
+
+    for fcm_file in (
+        os.path.join(nemo_arch_dir, "arch-auto.fcm"),
+        os.path.join(nemo_arch_dir, "arch-auto_no_oasis.fcm"),
+    ):
+        print(f"\n--- Modifica a {fcm_file} ---")
+        with open(fcm_file, "r") as f:
+            print(f.read())
 
     # ---------------------------------------------------------------------------
     # 8. Copy of the shell scripts to load modules and set environment variables for NEMO compilation

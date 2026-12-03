@@ -463,6 +463,7 @@ def main():
     with open(build_arch_auto_path, "r") as f:
         arch_script_content = f.readlines()
 
+    print("Modifica a build_arch-auto.sh script per creare i files .fcm con FABM include e library files")
     fabm_arch_lines = [
         "%FABM_INC            -I$FABM_INC\n",
         "%FABM_LIB            -L$FABM_LIB -lfabm\n",
@@ -536,6 +537,8 @@ def main():
 
     os.chmod(build_arch_auto_mod_path, 0o755)
 
+    print(f"Modificato build_arch-auto.sh e creato build_arch-auto_mod.sh in {nemo_arch_dir}")
+
     # Esecuzione build_arch-auto.sh (con OASIS)
     cmd_arch_oasis = (
         f"source {os.path.join(root_dir, 'nemo_env.sh')} && "
@@ -564,6 +567,8 @@ def main():
         f"--fabm_prefix {fabm_prefix}"
     )
     run_cmd(cmd_arch_no_oasis, cwd=nemo_arch_dir, env_modules=False)
+
+    print(f"FABM include e library aggiunti alle configurazioni .fcm in {nemo_arch_dir}")
 
     # ---------------------------------------------------------------------------
     # 8. Copy of the shell scripts to load modules and set environment variables for NEMO compilation
