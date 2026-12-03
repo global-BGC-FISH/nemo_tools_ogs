@@ -22,6 +22,7 @@ module purge
 mkdir /absolute/or/relative/path/to/ROOT_DIR
 cd /absolute/or/relative/path/to/ROOT_DIR
 git clone https://github.com/global-BGC-FISH/nemo_tools_ogs.git
+git switch 1-new-interface-of-build_arch-autosh
 cd nemo_tools_ogs
 ```
 

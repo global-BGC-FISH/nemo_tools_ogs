@@ -301,10 +301,97 @@ def main():
     print(f"XIOS3 (senza OASIS) installato in: {xios_no_oasis_dir}")
 
     # ---------------------------------------------------------------------------
-    # 4. Creazione dei file d'ambiente nemo_env.sh e nemo_env_no_oasis.sh
+    # 4. Clone dei repository FABM e FABM-PISCES
     # ---------------------------------------------------------------------------
-    print("\n--- 4. Creazione dei file di ambiente nemo_env*.sh ---")
-    
+    print("\n--- 4. Clone dei repository FABM e FABM-PISCES ---")
+    fabm_pisces_dir = os.path.join(root_dir, "fabm-pisces-4.2")
+    if not os.path.exists(fabm_pisces_dir):
+        run_cmd("git clone https://gitlab.mercator-ocean.fr/pub/neccton/fabm-pisces.git fabm-pisces-4.2", cwd=root_dir)
+    else:
+        print(f"La directory {fabm_pisces_dir} esiste già.")
+
+    fabm_dir = os.path.join(root_dir, "fabm")
+    if not os.path.exists(fabm_dir):
+        run_cmd("git clone https://github.com/fabm-model/fabm.git", cwd=root_dir)
+    else:
+        print(f"La directory {fabm_dir} esiste già.")
+
+    compile_script = os.path.join(root_dir, "fabm-pisces-4.2", "testcases", "compile_fabm_BGCModel.sh")
+    build_dir = os.path.join(root_dir, "build")
+    local_dir = os.path.join(root_dir, "local")
+    fabm_prefix = os.path.join(root_dir, "local", "fabm", "nemo")
+    expected_fabm_lib = os.path.join(root_dir, "build", "fabm", "libfabm.a")
+    expected_nemo_lib = os.path.join(fabm_prefix, "lib64", "libfabm.a")
+    include_dir = os.path.join(fabm_prefix, "include")
+
+    should_compile_fabm_pisces = (
+        (
+            not os.path.exists(build_dir)
+            or not os.path.exists(local_dir)
+            or not os.path.exists(expected_fabm_lib)
+            or not os.path.exists(expected_nemo_lib)
+        )
+        and os.path.exists(compile_script)
+        and os.path.exists(fabm_dir)
+        and os.path.exists(fabm_pisces_dir)
+    )
+    if should_compile_fabm_pisces:
+        if os.path.exists(compile_script):
+            with open(compile_script, "r") as f:
+                compile_lines = f.readlines()
+
+            filtered_lines = []
+            for line in compile_lines:
+                stripped = line.strip()
+                if stripped.startswith("module purge"):
+                    continue
+                if stripped.startswith("export MODULEPATH="):
+                    continue
+                if stripped.startswith("module load prgenv/intel"):
+                    continue
+                filtered_lines.append(line)
+
+            for idx, line in enumerate(filtered_lines):
+                if line.lstrip().startswith("compiler="):
+                    filtered_lines[idx] = 'compiler="mpiifort"\n'
+                    break
+
+            updated_lines = []
+            inserted_path_echo = False
+            inserted_model_path_echo = False
+            inserted_compiler_echo = False
+            inserted_compiled_path_echo = False
+            for line in filtered_lines:
+                updated_lines.append(line)
+                if not inserted_path_echo and re.match(r"^\s*path_to_fabm\s*=", line):
+                    updated_lines.append('echo "path_to_fabm: $path_to_fabm"\n')
+                    inserted_path_echo = True
+                if not inserted_model_path_echo and re.match(r"^\s*path_to_model\s*=", line):
+                    updated_lines.append('echo "path_to_model: $path_to_model"\n')
+                    inserted_model_path_echo = True
+                if not inserted_compiler_echo and re.match(r'^\s*compiler\s*=', line):
+                    updated_lines.append('echo "compiler: $compiler"\n')
+                    updated_lines.append('echo "path: $(which $compiler)"\n')
+                    inserted_compiler_echo = True
+                if not inserted_compiled_path_echo and re.match(r"^\s*path_compiled_fabm\s*=", line):
+                    updated_lines.append('echo "path_compiled_fabm: $path_compiled_fabm"\n')
+                    inserted_compiled_path_echo = True
+
+            with open(compile_script, "w") as f:
+                f.writelines(updated_lines)
+
+            os.chmod(compile_script, 0o755)
+
+        print("\n--- Compilazione FABM-PISCES ---")
+        run_cmd("./fabm-pisces-4.2/testcases/compile_fabm_BGCModel.sh", cwd=root_dir, extra_modules=["cmake/3.27.9"])
+    else:
+        print("\n--- FABM-PISCES già compilato correttamente ---")
+
+    # ---------------------------------------------------------------------------
+    # 5. Creazione dei file d'ambiente nemo_env.sh e nemo_env_no_oasis.sh
+    # ---------------------------------------------------------------------------
+    print("\n--- 5. Creazione dei file di ambiente nemo_env*.sh ---")
+
     nemo_env_path = os.path.join(root_dir, "nemo_env.sh")
     if not os.path.exists(nemo_env_path):
         print(f"Creazione del file {nemo_env_path}")
@@ -321,7 +408,7 @@ def main():
             XIOS_DIR={xios_dir}
             XIOS_NO_OASIS_DIR={xios_no_oasis_dir}
             export LD_LIBRARY_PATH=$(echo "$LD_LIBRARY_PATH" | tr ':' '\\n' | grep -vx "${{XIOS_NO_OASIS_DIR}}/lib/" | paste -sd:)
-            export LD_LIBRARY_PATH=$OASIS3_DIR/INSTALL_OASIS.leonardo/lib/:$XIOS_DIR/lib/:${{LD_LIBRARY_PATH}}
+            export LD_LIBRARY_PATH={fabm_prefix}/lib64/:$OASIS3_DIR/INSTALL_OASIS.leonardo/lib/:$XIOS_DIR/lib/:${{LD_LIBRARY_PATH}}
         """)
         with open(nemo_env_path, "w") as f:
             f.write(nemo_env_content)
@@ -344,7 +431,7 @@ def main():
             XIOS_DIR={xios_dir}
             XIOS_NO_OASIS_DIR={xios_no_oasis_dir}
             export LD_LIBRARY_PATH=$(echo "$LD_LIBRARY_PATH" | tr ':' '\\n' | grep -vx "${{XIOS_DIR}}/lib/" | paste -sd:)
-            export LD_LIBRARY_PATH=$OASIS3_DIR/INSTALL_OASIS.leonardo/lib/:$XIOS_NO_OASIS_DIR/lib/:${{LD_LIBRARY_PATH}}
+            export LD_LIBRARY_PATH={fabm_prefix}/lib64/:$OASIS3_DIR/INSTALL_OASIS.leonardo/lib/:$XIOS_NO_OASIS_DIR/lib/:${{LD_LIBRARY_PATH}}
         """)
         with open(nemo_env_no_oasis_path, "w") as f:
             f.write(nemo_env_no_oasis_content)
@@ -352,13 +439,13 @@ def main():
         print(f"Il file {nemo_env_no_oasis_path} è già esistente.")
 
     # ---------------------------------------------------------------------------
-    # 5. Clone NEMO v5.0 e setup PSyclone
+    # 6. Clone NEMO v5.0 e setup PSyclone
     # ---------------------------------------------------------------------------
-    print("\n--- 5. Setup NEMO v5.0 e PSyclone ---")
+    print("\n--- 6. Setup NEMO v5.0 e PSyclone ---")
     nemo_dir = os.path.join(root_dir, "nemo")
     if not os.path.exists(nemo_dir):
         run_cmd("git clone https://forge.nemo-ocean.eu/nemo/nemo.git", cwd=root_dir)
-        run_cmd("git switch branch_5.0", cwd=nemo_dir)
+        run_cmd("git switch 843-implement-fabm-coupler-interface", cwd=nemo_dir)
 
     # Setup PSyclone
     psyclone_env_dir = os.path.join(nemo_dir, "PSyclone")
@@ -366,79 +453,104 @@ def main():
     run_cmd("source ./PSyclone/bin/activate && python -m pip install psyclone==2.5.0 --require-virtualenv", cwd=nemo_dir, extra_modules=["python/3.11.7"])
 
     # ---------------------------------------------------------------------------
-    # 6. Configurazione e generazione architetture NEMO
+    # 7. Configurazione e generazione architetture NEMO
     # ---------------------------------------------------------------------------
-    print("\n--- 6. Configurazione File Architettura NEMO ---")
+    print("\n--- 7. Configurazione File Architettura NEMO ---")
     nemo_arch_dir = os.path.join(nemo_dir, "arch")
     build_arch_auto_path = os.path.join(nemo_arch_dir, "build_arch-auto.sh")
+    build_arch_auto_mod_path = os.path.join(nemo_arch_dir, "build_arch-auto_mod.sh")
 
     with open(build_arch_auto_path, "r") as f:
-        arch_script_content = f.read()
+        arch_script_content = f.readlines()
 
-    # SPIEGAZIONE DETTAGLIATA REGEX PER build_arch-auto.sh:
-    # r'...'             -> Raw String per evitare interferenze nell'interpretazione dei caratteri speciali.
-    # (OASIS_INC=.*?)    -> PRIMO GRUPPO DI CATTURA (diverrà il Backreference \1):
-    #                       'OASIS_INC=' seguito da qualsiasi carattere ('.') ripetuto zero o più volte ('*')
-    #                       in modalità non-greedy ('?'), fermandosi appena incontra la parola 'build'.
-    # build              -> Match letterale del testo che intendiamo sostituire con 'build-static'.
-    # (/|\b)             -> SECONDO GRUPPO DI CATTURA (diverrà il Backreference \2):
-    #                       '/' rappresenta lo slash letterale; '|' è l'operatore logico OR;
-    #                       '\b' è il Word Boundary (limite di parola, ossia la transizione tra un carattere alfanumerico e uno spazio/carattere speciale).
-    #
-    # SOSTITUZIONE r'\1build-static\2':
-    # \1                 -> BACKREFERENCE 1: Riscrive fedelmente tutto il testo catturato dal 1° gruppo (ossia la riga fino a 'OASIS_INC=...').
-    # build-static       -> Testo sostitutivo inserito al posto di 'build'.
-    # \2                 -> BACKREFERENCE 2: Riscrive fedelmente il carattere identificato dal 2° gruppo (lo slash '/' oppure il confine di parola '\b').
+    print("Modifica a build_arch-auto.sh script per creare i files .fcm con FABM include e library files")
+    fabm_arch_lines = [
+        "%FABM_INC            -I$FABM_INC\n",
+        "%FABM_LIB            -L$FABM_LIB -lfabm\n",
+    ]
+    fabm_option_line = "       --fabm_prefix)    FABM_prefix=${2}      ; shift ;;\n"
+    fabm_section_lines = [
+        "#\n",
+        "#-----------------------------------------------------\n",
+        "# FABM\n",
+        "#-----------------------------------------------------\n",
+        "#\n",
+        "FABM_prefix=${FABM_prefix:-notdef}\n",
+        'if [ "$FABM_prefix" != "no" ]\n',
+        "then\n",
+        "    FABM_INC=$FABM_prefix/include/\n",
+        "    FABM_LIB=$FABM_prefix/lib64/\n",
+        "else\n",
+        '    FABM_INC=""\n',
+        '    FABM_LIB=""\n',
+        "fi\n",
+    ]
 
-    arch_script_content_mod = re.sub(
-        r'(?m)^(\s*)OASIS_INC="-I%OASIS_PREFIX/.*$',
-        r'\1OASIS_INC="-I%OASIS_PREFIX/build-static/lib/mct -I%OASIS_PREFIX/build-static/lib/psmile.MPI1"',
-        arch_script_content
+    updated_arch_lines = []
+    for line in arch_script_content:
+        if re.match(r'^\s*OASIS_INC="-I%OASIS_PREFIX/', line):
+            indentation = line[:len(line) - len(line.lstrip())]
+            updated_arch_lines.append(
+                f'{indentation}OASIS_INC="-I%OASIS_PREFIX/build-static/lib/mct '
+                '-I%OASIS_PREFIX/build-static/lib/psmile.MPI1"\n'
+            )
+        elif re.match(r"^%CPP(?=[ \t]|$)", line) and "%FABM_INC" not in line:
+            updated_arch_lines.append(f"{line.rstrip()} %FABM_INC\n")
+        elif re.match(r"^%USER_INC(?=[ \t]|$)", line) and "%FABM_INC" not in line:
+            updated_arch_lines.append(f"{line.rstrip()} %FABM_INC\n")
+        elif re.match(r"^%LDFLAGS(?=[ \t]|$)", line) and "%FABM_LIB" not in line:
+            updated_arch_lines.append(f"{line.rstrip()} %FABM_LIB\n")
+        else:
+            updated_arch_lines.append(line)
+
+    arch_script_content_mod = []
+    has_fabm_option = fabm_option_line in updated_arch_lines
+    has_fabm_section = any(
+        line.strip() == "# FABM" for line in updated_arch_lines
     )
-    with open(build_arch_auto_path, "w") as f:
-        f.write(arch_script_content_mod)
+    for index, line in enumerate(updated_arch_lines):
+        if (
+            re.match(r"^%FABM_INC(?=[ \t]|$)", line)
+            or re.match(r"^%FABM_LIB(?=[ \t]|$)", line)
+        ):
+            continue
+        if (
+            not has_fabm_section
+            and line.strip() == "#"
+            and index + 2 < len(updated_arch_lines)
+            and updated_arch_lines[index + 1].strip()
+            == "#-----------------------------------------------------"
+            and updated_arch_lines[index + 2].strip() == "# PSyclone"
+        ):
+            arch_script_content_mod.extend(fabm_section_lines)
+            has_fabm_section = True
 
-    # Creazione build_arch-auto_no_oasis.sh
-    build_arch_auto_no_oasis_path = os.path.join(nemo_arch_dir, "build_arch-auto_no_oasis.sh")
-    shutil.copy(build_arch_auto_path, build_arch_auto_no_oasis_path)
+        arch_script_content_mod.append(line)
+        if line.startswith("%OASIS_LIB"):
+            arch_script_content_mod.extend(fabm_arch_lines)
+        if not has_fabm_option and line.startswith("       --oasis_prefix)"):
+            arch_script_content_mod.append(fabm_option_line)
+            has_fabm_option = True
 
-    with open(build_arch_auto_no_oasis_path, "r") as f:
-        no_oasis_content = f.read()
+    with open(build_arch_auto_mod_path, "w") as f:
+        f.writelines(arch_script_content_mod)
 
-    # SPIEGAZIONE DETTAGLIATA REGEX PER build_arch-auto_no_oasis.sh:
-    # r'...'          -> Raw String literal.
-    # ^               -> Ancoraggio di inizio riga (abilitato da flags=re.MULTILINE).
-    # (archname\s*=)  -> PRIMO GRUPPO DI CATTURA (diverrà il Backreference \1):
-    #                    Coincide con "archname", seguito da zero o più spazi ('\s*') e dal simbolo '='.
-    # .*              -> '.' indica qualsiasi carattere tranne a capo; '*' lo estende fino alla fine della riga ($).
-    # $               -> Ancoraggio di fine riga.
-    #
-    # SOSTITUZIONE r'\1arch-auto_no_oasis.fcm':
-    # \1              -> BACKREFERENCE 1: Reinserisce esattamente la prima parte catturata dal 1° gruppo ("archname="),
-    #                    garantendo che la variabile venga riassegnata correttamente con il nuovo valore "arch-auto_no_oasis.fcm".
+    os.chmod(build_arch_auto_mod_path, 0o755)
 
-    no_oasis_content_mod = re.sub(
-        r'^(archname\s*=).*$',
-        r'\1arch-auto_no_oasis.fcm',
-        no_oasis_content,
-        flags=re.MULTILINE
-    )
-    with open(build_arch_auto_no_oasis_path, "w") as f:
-        f.write(no_oasis_content_mod)
-
-    os.chmod(build_arch_auto_path, 0o755)
-    os.chmod(build_arch_auto_no_oasis_path, 0o755)
+    print(f"Modificato build_arch-auto.sh e creato build_arch-auto_mod.sh in {nemo_arch_dir}")
 
     # Esecuzione build_arch-auto.sh (con OASIS)
     cmd_arch_oasis = (
         f"source {os.path.join(root_dir, 'nemo_env.sh')} && "
         f"source {os.path.join(psyclone_env_dir, 'bin', 'activate')} && "
-        f"./build_arch-auto.sh "
+        f"./build_arch-auto_mod.sh "
+        f"--archname arch-auto.fcm "
         f"--NETCDF_C_prefix {netcdf_prefix} "
         f"--NETCDF_F_prefix {netcdff_prefix} "
         f"--HDF5_prefix {hdf5_prefix} "
         f"--XIOS_prefix {xios_dir} "
-        f"--OASIS_prefix {oasis_dir}/INSTALL_OASIS.leonardo"
+        f"--OASIS_prefix {oasis_dir}/INSTALL_OASIS.leonardo "
+        f"--fabm_prefix {fabm_prefix}"
     )
     run_cmd(cmd_arch_oasis, cwd=nemo_arch_dir, env_modules=False)
 
@@ -446,16 +558,20 @@ def main():
     cmd_arch_no_oasis = (
         f"source {os.path.join(root_dir, 'nemo_env_no_oasis.sh')} && "
         f"source {os.path.join(psyclone_env_dir, 'bin', 'activate')} && "
-        f"./build_arch-auto_no_oasis.sh "
+        f"./build_arch-auto_mod.sh "
+        f"--archname arch-auto_no_oasis.fcm "
         f"--NETCDF_C_prefix {netcdf_prefix} "
         f"--NETCDF_F_prefix {netcdff_prefix} "
         f"--HDF5_prefix {hdf5_prefix} "
-        f"--XIOS_prefix {xios_no_oasis_dir}"
+        f"--XIOS_prefix {xios_no_oasis_dir} "
+        f"--fabm_prefix {fabm_prefix}"
     )
     run_cmd(cmd_arch_no_oasis, cwd=nemo_arch_dir, env_modules=False)
 
+    print(f"FABM include e library aggiunti alle configurazioni .fcm in {nemo_arch_dir}")
+
     # ---------------------------------------------------------------------------
-    # 7. Copy of the shell scripts to load modules and set environment variables for NEMO compilation
+    # 8. Copy of the shell scripts to load modules and set environment variables for NEMO compilation
     #    in the <nemo_dir>/arch directory, for use with the compilation of NEMO or the REBUILD_NEMO tool.
     # ---------------------------------------------------------------------------
 
@@ -463,12 +579,28 @@ def main():
     shutil.copy(nemo_env_no_oasis_path, os.path.join(nemo_arch_dir, "arch-auto_no_oasis.env"))
 
     # ---------------------------------------------------------------------------
-    # 8. Aggiunta flag key_xios3 per la configurazione ORCA2_ICE_PISCES (se mancante)
+    # 9. Aggiunta flag key_xios3 per le configurazioni ORCA2_ICE_PISCES
+    #    e ORCA2_FABM_PISCES (se mancante)
     #    e aggiunta della configurazione X3_ORCA2_ICE_PISCES in ref_cfgs.txt (se mancante)
     # ---------------------------------------------------------------------------
 
     cpp_file = os.path.join(
         nemo_dir, "cfgs", "ORCA2_ICE_PISCES", "cpp_ORCA2_ICE_PISCES.fcm"
+    )
+    with open(cpp_file, "r", newline="") as f:
+        cpp_lines = f.readlines()
+    if len(cpp_lines) != 1:
+        raise RuntimeError("Expected exactly one line in {}".format(cpp_file))
+    if "key_xios3" not in cpp_lines[0].split():
+        line_ending = "\r\n" if cpp_lines[0].endswith("\r\n") else (
+            "\n" if cpp_lines[0].endswith("\n") else ""
+        )
+        cpp_lines[0] = cpp_lines[0].rstrip("\r\n") + " key_xios3" + line_ending
+        with open(cpp_file, "w", newline="") as f:
+            f.writelines(cpp_lines)
+
+    cpp_file = os.path.join(
+        nemo_dir, "cfgs", "ORCA2_FABM_PISCES", "cpp_ORCA2_FABM_PISCES.fcm"
     )
     with open(cpp_file, "r", newline="") as f:
         cpp_lines = f.readlines()
