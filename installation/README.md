@@ -2,14 +2,34 @@
 
 The scripts in this directory install and configure NEMO v5.0 and its dependencies, OASIS3-MCT and XIOS3, for the Leonardo and G100 CINECA clusters. They download and compile the packages and prepare the environment (`.env`) and architecture (`.fcm`) files needed to compile NEMO.
 
-Run the commands below from the repository root on the target cluster. Replace `/absolute/path/to/ROOT_DIR` with the full path to the directory where you want NEMO installed. If a conda, miniconda, or micromamba environment is active, deactivate it before proceeding.
+Replace `/absolute/path/to/ROOT_DIR` with the full path to the directory where you want NEMO installed.
+
+## Install the NEMO tools repository
+
+Run the following commands from the repository root on the target cluster. The optional step must come first; all required steps follow it in order. `ROOT_DIR` can contain both the `nemo_tools_ogs` repository cloned by these commands and the repositories of the installed softwares (such as NEMO, OASIS3-MCT, XIOS3, and their dependencies) cloned by the installer.
+
+**Optional step:** if a conda, miniconda, or micromamba environment is active, deactivate it before proceeding. Skip this step if no such environment is active.
+
+```bash
+# Optional: deactivate a conda/mamba environment, if one is active
+conda deactivate   # or: mamba deactivate
+```
+
+Required steps:
+
+```bash
+module purge
+mkdir /absolute/or/relative/path/to/ROOT_DIR
+cd /absolute/or/relative/path/to/ROOT_DIR
+git clone https://github.com/global-BGC-FISH/nemo_tools_ogs.git
+cd nemo_tools_ogs
+```
 
 ## G100
 
 Load the G100 installer module and run the installer:
 
 ```bash
-module purge
 module load anaconda3/2023.09-0
 python3 installation/install_nemo_g100.py --root-dir /absolute/path/to/ROOT_DIR
 ```
@@ -19,7 +39,6 @@ python3 installation/install_nemo_g100.py --root-dir /absolute/path/to/ROOT_DIR
 Load the Leonardo installer module and run the installer:
 
 ```bash
-module purge
 module load python/3.11.7
 python3 installation/install_nemo_leonardo.py --root-dir /absolute/path/to/ROOT_DIR
 ```
